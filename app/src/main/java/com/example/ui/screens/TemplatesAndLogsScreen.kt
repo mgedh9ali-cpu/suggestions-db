@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -28,22 +29,23 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailRead
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,16 +72,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ExecutionLogEntity
 import com.example.data.local.ExecutionStatus
 import com.example.data.local.FailedReasonCode
 import com.example.data.local.NotificationRuleEntity
+import com.example.data.share.WorkflowShareManager
 import com.example.data.templates.StarterTemplateItem
 import com.example.data.templates.StarterTemplatesProvider
+import com.example.domain.usecase.LogFilterCategory
+import com.example.domain.usecase.filterExecutionLogs
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.StatusConnected
-import com.example.ui.theme.StatusWarning
+import com.example.ui.util.rememberVpnHaptics
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,7 +96,7 @@ fun TemplatesAndLogsScreen(
     executionLogs: List<ExecutionLogEntity>,
     notificationRules: List<NotificationRuleEntity>,
     onInstallTemplate: (StarterTemplateItem) -> Unit,
-    onImportJson: (String, (Boolean) -> Unit) -> Unit,
+    onImportJson: (String, String?, (Boolean) -> Unit) -> Unit,
     onSaveNotificationRule: (NotificationRuleEntity) -> Unit,
     onToggleNotificationRule: (NotificationRuleEntity, Boolean) -> Unit,
     onDeleteNotificationRule: (NotificationRuleEntity) -> Unit,
@@ -99,10 +106,12 @@ fun TemplatesAndLogsScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val haptics = rememberVpnHaptics()
     BackHandler(onBack = onBack)
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPasteJsonDialog by remember { mutableStateOf(false) }
+    var pendingEncryptedPayload by remember { mutableStateOf<String?>(null) }
     var showAddNotifRuleDialog by remember { mutableStateOf(false) }
 
     val openJsonFileLauncher = rememberLauncherForActivityResult(
@@ -113,12 +122,16 @@ fun TemplatesAndLogsScreen(
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             }.getOrNull()
             if (content != null) {
-                onImportJson(content) { ok ->
-                    Toast.makeText(
-                        context,
-                        if (ok) strings.importSuccessToast else strings.importErrorToast,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                if (WorkflowShareManager.isEncryptedPayload(content)) {
+                    pendingEncryptedPayload = content
+                } else {
+                    onImportJson(content, null) { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) strings.importSuccessToast else strings.importErrorToast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             } else {
                 Toast.makeText(context, strings.importErrorToast, Toast.LENGTH_SHORT).show()
@@ -194,13 +207,37 @@ fun TemplatesAndLogsScreen(
         PasteJsonImportDialog(
             onDismiss = { showPasteJsonDialog = false },
             onImport = { raw ->
-                onImportJson(raw) { ok ->
+                if (WorkflowShareManager.isEncryptedPayload(raw)) {
+                    showPasteJsonDialog = false
+                    pendingEncryptedPayload = raw
+                } else {
+                    onImportJson(raw, null) { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) strings.importSuccessToast else strings.importErrorToast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        if (ok) showPasteJsonDialog = false
+                    }
+                }
+            }
+        )
+    }
+
+    pendingEncryptedPayload?.let { encryptedJson ->
+        DecryptBackupDialog(
+            onDismiss = { pendingEncryptedPayload = null },
+            onDecrypt = { password ->
+                onImportJson(encryptedJson, password) { ok ->
                     Toast.makeText(
                         context,
                         if (ok) strings.importSuccessToast else strings.importErrorToast,
                         Toast.LENGTH_SHORT
                     ).show()
-                    if (ok) showPasteJsonDialog = false
+                    if (ok) {
+                        haptics.click()
+                        pendingEncryptedPayload = null
+                    }
                 }
             }
         )
@@ -239,7 +276,7 @@ private fun TemplatesAndImportTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Import Row
-        item(key = "import_actions") {
+        item(key = "import_actions", contentType = "import_actions") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 shape = MaterialTheme.shapes.medium,
@@ -272,7 +309,7 @@ private fun TemplatesAndImportTab(
             }
         }
 
-        item(key = "templates_header") {
+        item(key = "templates_header", contentType = "section_header") {
             Text(
                 text = strings.templatesGalleryTitle,
                 style = MaterialTheme.typography.titleMedium,
@@ -280,7 +317,7 @@ private fun TemplatesAndImportTab(
             )
         }
 
-        items(templates, key = { it.id }) { tpl ->
+        items(templates, key = { it.id }, contentType = { "starter_template" }) { tpl ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 shape = MaterialTheme.shapes.medium,
@@ -331,7 +368,7 @@ private fun TemplatesAndImportTab(
         }
 
         // Notification Rules Header + Add
-        item(key = "notif_rules_header") {
+        item(key = "notif_rules_header", contentType = "section_header") {
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -355,7 +392,7 @@ private fun TemplatesAndImportTab(
             }
         }
 
-        items(notificationRules, key = { "notif_${it.id}" }) { nr ->
+        items(notificationRules, key = { "notif_${it.id}" }, contentType = { "notification_rule" }) { nr ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 shape = MaterialTheme.shapes.medium,
@@ -411,7 +448,12 @@ private fun ExecutionLogsTab(
     onFixPermission: (FailedReasonCode) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val haptics = rememberVpnHaptics()
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    var selectedFilter by remember { mutableStateOf(LogFilterCategory.ALL) }
+    val filteredLogs by remember(logs, selectedFilter) {
+        derivedStateOf { filterExecutionLogs(logs, selectedFilter) }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -420,31 +462,61 @@ private fun ExecutionLogsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "logs_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.executionLogsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
+        item(key = "logs_header", contentType = "logs_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.executionLogsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (logs.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                haptics.heavy()
+                                onClearLogs()
+                            },
+                            modifier = Modifier.testTag("clear_logs_button")
+                        ) {
+                            Text(strings.clearLogsButton)
+                        }
+                    }
+                }
                 if (logs.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearLogs,
-                        modifier = Modifier.testTag("clear_logs_button")
-                    ) {
-                        Text(strings.clearLogsButton)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(
+                            items = LogFilterCategory.entries,
+                            key = { "log_filter_${it.name}" },
+                            contentType = { "filter_chip" }
+                        ) { category ->
+                            val label = when (category) {
+                                LogFilterCategory.ALL -> strings.logFilterAll
+                                LogFilterCategory.SUCCESS -> strings.logFilterSuccess
+                                LogFilterCategory.RESTORED -> strings.logFilterRestored
+                                LogFilterCategory.FAILED -> strings.logFilterFailed
+                            }
+                            FilterChip(
+                                selected = selectedFilter == category,
+                                onClick = {
+                                    haptics.tick()
+                                    selectedFilter = category
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("log_filter_${category.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (logs.isEmpty()) {
-            item(key = "empty_logs") {
+        if (filteredLogs.isEmpty()) {
+            item(key = "empty_logs", contentType = "empty_logs") {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = MaterialTheme.shapes.medium,
@@ -470,7 +542,7 @@ private fun ExecutionLogsTab(
                 }
             }
         } else {
-            items(logs, key = { it.id }) { log ->
+            items(filteredLogs, key = { it.id }, contentType = { "execution_log" }) { log ->
                 val statusEnum = runCatching { ExecutionStatus.valueOf(log.status) }
                     .getOrDefault(ExecutionStatus.SUCCESS)
                 val reasonCode = runCatching { FailedReasonCode.valueOf(log.failedReasonCode) }
@@ -572,6 +644,60 @@ private fun PasteJsonImportDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(strings.back)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DecryptBackupDialog(
+    onDismiss: () -> Unit,
+    onDecrypt: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var password by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text(strings.decryptPromptTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.decryptPromptSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(strings.backupPasswordLabel) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("decrypt_backup_password_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onDecrypt(password) },
+                enabled = password.isNotEmpty(),
+                modifier = Modifier.testTag("decrypt_backup_confirm_button")
+            ) {
+                Text(strings.decryptButton)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
             }
         }
     )

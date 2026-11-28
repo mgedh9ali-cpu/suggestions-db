@@ -16,6 +16,8 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AutomationRuleRepository
 import com.example.data.repository.ExecutionLogRepository
 import com.example.data.repository.NotificationRuleRepository
+import com.example.domain.usecase.ComputeAnalyticsUseCase
+import com.example.domain.usecase.PanicModeUseCase
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -105,4 +107,24 @@ object AppModule {
 
     @Provides
     fun providePcmAudioPlayer(): PcmAudioPlayer = PcmAudioPlayer()
+
+    @Provides
+    @Singleton
+    fun provideComputeAnalyticsUseCase(): ComputeAnalyticsUseCase = ComputeAnalyticsUseCase()
+
+    @Provides
+    @Singleton
+    fun providePanicModeUseCase(
+        @ApplicationContext context: Context,
+        ruleRepository: AutomationRuleRepository,
+        logRepository: ExecutionLogRepository,
+        preferencesRepository: UserPreferencesRepository
+    ): PanicModeUseCase {
+        return PanicModeUseCase(
+            context = context,
+            ruleRepository = ruleRepository,
+            logRepository = logRepository,
+            preferencesRepository = preferencesRepository
+        )
+    }
 }

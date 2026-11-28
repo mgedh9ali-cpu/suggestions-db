@@ -37,16 +37,25 @@ import com.example.data.repository.ExecutionLogRepository
 import com.example.data.repository.NotificationRuleRepository
 import com.example.data.share.WorkflowShareManager
 import com.example.data.templates.StarterTemplateItem
+import com.example.domain.usecase.ComputeAnalyticsUseCase
+import com.example.domain.usecase.PanicModeResult
+import com.example.domain.usecase.PanicModeUseCase
+import com.example.domain.usecase.VpnFlowAnalyticsSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 enum class HomeVoiceProcessingStage {
@@ -83,14 +92,20 @@ class DashboardViewModel @Inject constructor(
     val batteryHealthMonitor: BatteryHealthMonitor,
     private val stateSnapshotManager: StateSnapshotManager,
     private val aiRepository: AiAutomationRepository,
-    private val audioRecorder: AudioRecorderHelper
+    private val audioRecorder: AudioRecorderHelper,
+    private val computeAnalyticsUseCase: ComputeAnalyticsUseCase,
+    private val panicModeUseCase: PanicModeUseCase
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "DashboardViewModel"
     }
 
+    private val _isLoadingRules = MutableStateFlow(true)
+    val isLoadingRules: StateFlow<Boolean> = _isLoadingRules.asStateFlow()
+
     val rules: StateFlow<List<AutomationRule>> = ruleRepository.allRules
+        .onEach { _isLoadingRules.value = false }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -103,6 +118,17 @@ class DashboardViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    val analyticsSummary: StateFlow<VpnFlowAnalyticsSummary> =
+        combine(rules, executionLogs) { currentRules, currentLogs ->
+            computeAnalyticsUseCase(currentRules, currentLogs)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = VpnFlowAnalyticsSummary()
+            )
 
     val notificationRules: StateFlow<List<NotificationRuleEntity>> = notificationRuleRepository.allRules
         .stateIn(
@@ -144,7 +170,9 @@ class DashboardViewModel @Inject constructor(
     fun refreshInstalledApps() {
         viewModelScope.launch {
             _isLoadingApps.value = true
-            _installedApps.value = appsProvider.loadLaunchableApps()
+            _installedApps.value = withContext(Dispatchers.IO) {
+                appsProvider.loadLaunchableApps()
+            }
             _isLoadingApps.value = false
         }
     }
@@ -305,10 +333,27 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun importWorkflowJson(rawJson: String, onResult: (Boolean) -> Unit) {
-        val parsed = WorkflowShareManager.importRuleFromJson(rawJson)
-        parsed.onSuccess { rule ->
-            viewModelScope.launch {
+    fun activatePanicMode(
+        clearSensitiveLogs: Boolean,
+        isArabic: Boolean,
+        onDone: (PanicModeResult) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = panicModeUseCase(clearSensitiveLogs = clearSensitiveLogs, isArabic = isArabic)
+            onDone(result)
+        }
+    }
+
+    fun importWorkflowJson(
+        rawJson: String,
+        password: String? = null,
+        onResult: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.Default) {
+                WorkflowShareManager.importRuleFromJson(rawJson, password)
+            }
+            parsed.onSuccess { rule ->
                 ruleRepository.saveRule(rule)
                 logRepository.log(
                     workflowName = rule.ruleName,
@@ -317,9 +362,9 @@ class DashboardViewModel @Inject constructor(
                     detailMessage = "Imported workflow '${rule.ruleName}'."
                 )
                 onResult(true)
+            }.onFailure {
+                onResult(false)
             }
-        }.onFailure {
-            onResult(false)
         }
     }
 

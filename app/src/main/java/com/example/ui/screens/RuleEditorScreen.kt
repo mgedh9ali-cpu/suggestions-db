@@ -64,6 +64,7 @@ import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
+import com.example.ui.components.SkeletonAppPickerRow
 import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
 
@@ -72,6 +73,7 @@ import kotlin.math.roundToInt
 fun RuleEditorScreen(
     existingRule: AutomationRule?,
     installedApps: List<InstalledAppInfo>,
+    isLoadingApps: Boolean = false,
     onSave: (AutomationRule) -> Unit,
     onBack: () -> Unit
 ) {
@@ -250,7 +252,16 @@ fun RuleEditorScreen(
                                 .heightIn(max = 220.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            items(filteredTargetApps, key = { "target_${it.packageName}" }) { app ->
+                            if (isLoadingApps && filteredTargetApps.isEmpty()) {
+                                items(count = 4, key = { "target_skel_$it" }, contentType = { "app_skeleton" }) {
+                                    SkeletonAppPickerRow()
+                                }
+                            } else {
+                                items(
+                                    items = filteredTargetApps,
+                                    key = { "target_${it.packageName}" },
+                                    contentType = { "target_app_item" }
+                                ) { app ->
                                 val isChecked = selectedTargetPackages.contains(app.packageName)
                                 Row(
                                     modifier = Modifier
@@ -286,6 +297,7 @@ fun RuleEditorScreen(
                                     }
                                     Checkbox(checked = isChecked, onCheckedChange = null)
                                 }
+                            }
                             }
                         }
                     }
@@ -345,7 +357,16 @@ fun RuleEditorScreen(
                                 .heightIn(max = 200.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            items(filteredVpnApps, key = { "vpn_${it.packageName}" }) { app ->
+                            if (isLoadingApps && filteredVpnApps.isEmpty()) {
+                                items(count = 3, key = { "vpn_skel_$it" }, contentType = { "app_skeleton" }) {
+                                    SkeletonAppPickerRow()
+                                }
+                            } else {
+                                items(
+                                    items = filteredVpnApps,
+                                    key = { "vpn_${it.packageName}" },
+                                    contentType = { "vpn_app_item" }
+                                ) { app ->
                                 val isSelected = selectedVpnPackage == app.packageName
                                 Row(
                                     modifier = Modifier
@@ -391,6 +412,7 @@ fun RuleEditorScreen(
                                     }
                                     RadioButton(selected = isSelected, onClick = null)
                                 }
+                            }
                             }
                         }
                     }

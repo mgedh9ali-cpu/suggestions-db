@@ -31,12 +31,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoMode
 import androidx.compose.material.icons.filled.BatterySaver
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.PushPin
@@ -74,18 +77,22 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,11 +100,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -109,21 +118,30 @@ import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
 import com.example.data.share.WorkflowShareManager
+import com.example.domain.usecase.RuleFilterCategory
+import com.example.domain.usecase.VpnFlowAnalyticsSummary
+import com.example.domain.usecase.filterAutomationRules
+import com.example.ui.components.SkeletonRuleCard
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.StatusConnected
 import com.example.ui.theme.StatusInactive
 import com.example.ui.theme.StatusWarning
+import com.example.ui.util.rememberVpnHaptics
 import com.example.ui.viewmodel.HomeVoiceUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     rules: List<AutomationRule>,
+    isLoadingRules: Boolean = false,
     masterEnabled: Boolean,
     lastActionSummary: String,
     engineStatus: EngineStatusSnapshot,
     deviceHealth: DeviceHealthStatus,
     batteryTelemetry: SystemBatteryTelemetry,
+    analyticsSummary: VpnFlowAnalyticsSummary = VpnFlowAnalyticsSummary(),
     voiceState: HomeVoiceUiState,
     resolveAppLabel: (String) -> String,
     onToggleMaster: (Boolean) -> Unit,
@@ -137,7 +155,9 @@ fun HomeScreen(
     onOpenAiCreator: () -> Unit,
     onOpenDoctor: () -> Unit,
     onOpenBatteryDoctor: () -> Unit,
+    onOpenAnalytics: () -> Unit = {},
     onOpenTemplatesAndLogs: () -> Unit,
+    onTriggerPanicMode: (Boolean) -> Unit = {},
     onStartVoiceCommand: () -> Unit,
     onStopVoiceCommand: () -> Unit,
     onCancelVoiceCommand: () -> Unit,
@@ -146,13 +166,22 @@ fun HomeScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    val activeCount = rules.count { it.isEnabled }
+    val haptics = rememberVpnHaptics()
+
+    var selectedFilter by remember { mutableStateOf(RuleFilterCategory.ALL) }
+    val activeCount by remember(rules) {
+        derivedStateOf { rules.count { it.isEnabled } }
+    }
+    val filteredRules by remember(rules, selectedFilter) {
+        derivedStateOf { filterAutomationRules(rules, selectedFilter) }
+    }
     val needsDoctor = !deviceHealth.isAccessibilityEnabled || !deviceHealth.isIgnoringBatteryOptimization
 
     var shareDialogRule by remember { mutableStateOf<AutomationRule?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    var showPanicConfirmDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(rules) {
         val currentIds = rules.map { it.id }.toSet()
@@ -180,7 +209,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Hero Master Engine Card
-            item(key = "master_card") {
+            item(key = "master_card", contentType = "master_card") {
                 MasterStatusCard(
                     masterEnabled = masterEnabled,
                     activeCount = activeCount,
@@ -188,12 +217,15 @@ fun HomeScreen(
                     deviceHealth = deviceHealth,
                     lastActionSummary = lastActionSummary,
                     resolveAppLabel = resolveAppLabel,
-                    onToggleMaster = onToggleMaster
+                    onToggleMaster = { enabled ->
+                        haptics.click()
+                        onToggleMaster(enabled)
+                    }
                 )
             }
 
             // 2. Device Health Alert Banner if Accessibility or Battery Opt needs attention
-            item(key = "doctor_banner") {
+            item(key = "doctor_banner", contentType = "doctor_banner") {
                 AnimatedVisibility(visible = needsDoctor) {
                     Card(
                         colors = CardDefaults.cardColors(
@@ -248,8 +280,8 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Section Header + Quick CTAs (Templates/Logs, AI Builder, New Shortcut)
-            item(key = "rules_header") {
+            // 3. Section Header + Quick CTAs (Templates/Logs, Analytics, Panic Mode, AI Builder, New Shortcut)
+            item(key = "rules_header", contentType = "rules_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -320,9 +352,40 @@ fun HomeScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newRuleButton)
                         }
+                        OutlinedButton(
+                            onClick = onOpenAnalytics,
+                            modifier = Modifier.testTag("open_analytics_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Analytics,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("${strings.analyticsButton} (${analyticsSummary.successRatePercent}%)")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptics.heavy()
+                                showPanicConfirmDialog = true
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.testTag("panic_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.panicModeButton)
+                        }
                         if (rules.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = {
+                                    haptics.tick()
                                     isSelectionMode = !isSelectionMode
                                     if (!isSelectionMode) {
                                         selectedRuleIds = emptySet()
@@ -341,6 +404,33 @@ fun HomeScreen(
                         }
                     }
 
+                    if (rules.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(
+                                items = RuleFilterCategory.entries,
+                                key = { "rule_filter_${it.name}" },
+                                contentType = { "filter_chip" }
+                            ) { category ->
+                                val label = when (category) {
+                                    RuleFilterCategory.ALL -> strings.filterAll
+                                    RuleFilterCategory.ACTIVE -> strings.filterActive
+                                    RuleFilterCategory.PAUSED -> strings.filterPaused
+                                    RuleFilterCategory.VPN_ONLY -> strings.filterVpn
+                                    RuleFilterCategory.AUTO_RESTORE -> strings.filterAutoRestore
+                                }
+                                FilterChip(
+                                    selected = selectedFilter == category,
+                                    onClick = {
+                                        haptics.tick()
+                                        selectedFilter = category
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("rule_filter_${category.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
                     HomeVoiceStatusCard(
                         voiceState = voiceState,
                         onStopAndExecute = onStopVoiceCommand,
@@ -354,6 +444,7 @@ fun HomeScreen(
                             selectedCount = selectedRuleIds.size,
                             totalCount = rules.size,
                             onToggleSelectAll = {
+                                haptics.tick()
                                 selectedRuleIds = if (selectedRuleIds.size == rules.size) {
                                     emptySet()
                                 } else {
@@ -361,11 +452,13 @@ fun HomeScreen(
                                 }
                             },
                             onExitSelection = {
+                                haptics.tick()
                                 isSelectionMode = false
                                 selectedRuleIds = emptySet()
                             },
                             onDeleteSelected = {
                                 if (selectedRuleIds.isNotEmpty()) {
+                                    haptics.heavy()
                                     showBulkDeleteDialog = true
                                 }
                             }
@@ -374,17 +467,40 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Empty State or Unlimited Rules List
-            if (rules.isEmpty()) {
-                item(key = "empty_state") {
+            // 4. Skeleton Loading, Empty State, Filtered Empty State, or Rules List
+            if (isLoadingRules && rules.isEmpty()) {
+                items(count = 3, key = { "rule_skeleton_$it" }, contentType = { "skeleton_card" }) {
+                    SkeletonRuleCard()
+                }
+            } else if (rules.isEmpty()) {
+                item(key = "empty_state", contentType = "empty_state") {
                     EmptyRulesHeroCard(
                         onCreateRule = onCreateRule,
                         onOpenAiCreator = onOpenAiCreator,
                         onOpenTemplatesAndLogs = onOpenTemplatesAndLogs
                     )
                 }
+            } else if (filteredRules.isEmpty()) {
+                item(key = "filtered_empty_state", contentType = "empty_state") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.noFilteredRules,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                }
             } else {
-                items(items = rules, key = { it.id }) { rule ->
+                items(
+                    items = filteredRules,
+                    key = { it.id },
+                    contentType = { "automation_rule_card" }
+                ) { rule ->
                     val isSelected = selectedRuleIds.contains(rule.id)
                     AutomationRuleCard(
                         rule = rule,
@@ -392,6 +508,7 @@ fun HomeScreen(
                         isSelected = isSelected,
                         resolveAppLabel = resolveAppLabel,
                         onToggleSelection = {
+                            haptics.tick()
                             selectedRuleIds = if (isSelected) {
                                 selectedRuleIds - rule.id
                             } else {
@@ -399,17 +516,34 @@ fun HomeScreen(
                             }
                         },
                         onEnterSelectionMode = {
+                            haptics.heavy()
                             isSelectionMode = true
                             selectedRuleIds = selectedRuleIds + rule.id
                         },
-                        onToggle = { enabled -> onToggleRule(rule, enabled) },
+                        onToggle = { enabled ->
+                            haptics.click()
+                            onToggleRule(rule, enabled)
+                        },
                         onEdit = { onEditRule(rule.id) },
-                        onDelete = { onDeleteRule(rule) },
-                        onTestConnect = { onTestRule(rule, VpnDesiredState.CONNECT) },
-                        onTestDisconnect = { onTestRule(rule, VpnDesiredState.DISCONNECT) },
-                        onPinShortcut = { onPinShortcut(rule) },
+                        onDelete = {
+                            haptics.heavy()
+                            onDeleteRule(rule)
+                        },
+                        onTestConnect = {
+                            haptics.click()
+                            onTestRule(rule, VpnDesiredState.CONNECT)
+                        },
+                        onTestDisconnect = {
+                            haptics.click()
+                            onTestRule(rule, VpnDesiredState.DISCONNECT)
+                        },
+                        onPinShortcut = {
+                            haptics.tick()
+                            onPinShortcut(rule)
+                        },
                         onShareWorkflow = { shareDialogRule = rule },
                         onCopyDeepLink = {
+                            haptics.tick()
                             val deepLink =
                                 "vpnflow://rule?rule_name=${Uri.encode(rule.ruleName)}&action=toggle"
                             val clipboard =
@@ -434,6 +568,7 @@ fun HomeScreen(
         BulkDeleteConfirmationDialog(
             selectedCount = selectedRuleIds.size,
             onConfirmDelete = {
+                haptics.heavy()
                 val toDelete = selectedRuleIds
                 showBulkDeleteDialog = false
                 isSelectionMode = false
@@ -441,6 +576,18 @@ fun HomeScreen(
                 onBulkDeleteRules(toDelete)
             },
             onDismiss = { showBulkDeleteDialog = false }
+        )
+    }
+
+    if (showPanicConfirmDialog) {
+        PanicModeConfirmationDialog(
+            onConfirmPanic = { clearLogs ->
+                haptics.heavy()
+                showPanicConfirmDialog = false
+                onTriggerPanicMode(clearLogs)
+                Toast.makeText(context, strings.panicModeActivatedToast, Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showPanicConfirmDialog = false }
         )
     }
 }
@@ -1122,15 +1269,96 @@ private fun BulkDeleteConfirmationDialog(
 }
 
 @Composable
+private fun PanicModeConfirmationDialog(
+    onConfirmPanic: (clearLogs: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var clearLogs by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("panic_mode_confirm_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Default.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text(strings.panicModeDialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(strings.panicModeDialogMessage)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = clearLogs,
+                        onCheckedChange = { clearLogs = it },
+                        modifier = Modifier.testTag("panic_clear_logs_checkbox")
+                    )
+                    Text(
+                        text = strings.panicModeClearLogsOption,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmPanic(clearLogs) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("panic_mode_confirm_button")
+            ) {
+                Text(strings.panicModeConfirmButton)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        }
+    )
+}
+
+@Composable
 private fun ShareWorkflowDialog(
     rule: AutomationRule,
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    val prettyJson = remember(rule) { WorkflowShareManager.exportRuleToJson(rule) }
+    var encryptWithPassword by remember { mutableStateOf(false) }
+    var backupPassword by remember { mutableStateOf("") }
+
+    val exportedPayload by produceState(
+        initialValue = WorkflowShareManager.exportRuleToJson(rule),
+        key1 = rule,
+        key2 = encryptWithPassword,
+        key3 = backupPassword
+    ) {
+        value = withContext(Dispatchers.Default) {
+            if (encryptWithPassword && backupPassword.length >= 4) {
+                WorkflowShareManager.exportEncryptedRuleJson(rule, backupPassword)
+                    .getOrElse { WorkflowShareManager.exportRuleToJson(rule) }
+            } else {
+                WorkflowShareManager.exportRuleToJson(rule)
+            }
+        }
+    }
+
     val compactJson = remember(rule) { WorkflowShareManager.exportRuleCompactJson(rule) }
-    val qrBitmap = remember(compactJson) { WorkflowShareManager.generateQrCodeBitmap(compactJson, 480) }
+    val qrBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = compactJson) {
+        value = withContext(Dispatchers.Default) {
+            WorkflowShareManager.generateQrCodeBitmap(compactJson, 480)
+        }
+    }
+    val canExport = !encryptWithPassword || backupPassword.length >= 4
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -1138,7 +1366,7 @@ private fun ShareWorkflowDialog(
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(prettyJson.toByteArray(Charsets.UTF_8))
+                    out.write(exportedPayload.toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
             }
@@ -1151,36 +1379,77 @@ private fun ShareWorkflowDialog(
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = rule.ruleName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                if (qrBitmap != null) {
+                if (!encryptWithPassword && qrBitmap != null) {
                     Surface(
                         color = Color.White,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.padding(4.dp)
                     ) {
                         Image(
-                            bitmap = qrBitmap,
+                            bitmap = qrBitmap!!,
                             contentDescription = strings.shareQrDialogTitle,
                             modifier = Modifier
-                                .size(210.dp)
+                                .size(190.dp)
                                 .padding(10.dp)
                         )
                     }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = strings.encryptBackupToggle,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Switch(
+                        checked = encryptWithPassword,
+                        onCheckedChange = { encryptWithPassword = it },
+                        modifier = Modifier.testTag("encrypt_backup_switch")
+                    )
+                }
+                if (encryptWithPassword) {
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        label = { Text(strings.backupPasswordLabel) },
+                        placeholder = { Text(strings.backupPasswordHint) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("encrypt_backup_password_input")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
+                        enabled = canExport,
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("VpnFlow JSON", prettyJson))
+                            cm.setPrimaryClip(ClipData.newPlainText("VpnFlow JSON", exportedPayload))
                             Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.weight(1f)
@@ -1190,11 +1459,12 @@ private fun ShareWorkflowDialog(
                         Text("JSON", maxLines = 1)
                     }
                     OutlinedButton(
+                        enabled = canExport,
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, rule.ruleName)
-                                putExtra(Intent.EXTRA_TEXT, prettyJson)
+                                putExtra(Intent.EXTRA_TEXT, exportedPayload)
                             }
                             context.startActivity(Intent.createChooser(sendIntent, rule.ruleName))
                         },
@@ -1206,9 +1476,11 @@ private fun ShareWorkflowDialog(
                     }
                 }
                 FilledTonalButton(
+                    enabled = canExport,
                     onClick = {
                         val safeName = rule.ruleName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "workflow" }
-                        saveFileLauncher.launch("${safeName}.json")
+                        val suffix = if (encryptWithPassword) ".enc.json" else ".json"
+                        saveFileLauncher.launch("${safeName}$suffix")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

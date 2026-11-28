@@ -10,85 +10,133 @@ import com.example.data.local.VpnExecutionStrategy
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 object WorkflowShareManager {
     private const val SCHEMA_VERSION = 1
 
+    private val prettyJson = Json { prettyPrint = true }
+    private val compactJsonFormat = Json { prettyPrint = false }
+
+    private fun buildRuleJsonObject(rule: AutomationRule): JsonObject = buildJsonObject {
+        put("schema", "vpnflow_workflow_v$SCHEMA_VERSION")
+        put("ruleName", rule.ruleName)
+        put("triggerType", rule.triggerType)
+        put("scheduledHour", rule.scheduledHour)
+        put("scheduledMinute", rule.scheduledMinute)
+        put(
+            "targetAppPackages",
+            buildJsonArray {
+                rule.targetAppPackages.forEach { add(it) }
+            }
+        )
+        put("vpnAppPackage", rule.vpnAppPackage)
+        put("vpnAppLabel", rule.vpnAppLabel)
+        put("connectOnOpen", rule.connectOnOpen)
+        put("disconnectOnClose", rule.disconnectOnClose)
+        put("autoReturnToTarget", rule.autoReturnToTarget)
+        put("delayMs", rule.delayMs)
+        put("strategy", rule.strategy.key)
+        if (rule.wireGuardTunnelName != null) put("wireGuardTunnelName", rule.wireGuardTunnelName)
+        else put("wireGuardTunnelName", JsonNull)
+        put("autoRestoreState", rule.autoRestoreState)
+        if (rule.targetBrightnessPercent != null) put("targetBrightnessPercent", rule.targetBrightnessPercent)
+        else put("targetBrightnessPercent", JsonNull)
+        put("enableDndOnOpen", rule.enableDndOnOpen)
+        if (rule.targetMediaVolumePercent != null) put("targetMediaVolumePercent", rule.targetMediaVolumePercent)
+        else put("targetMediaVolumePercent", JsonNull)
+        put("toggleFlashlightOnOpen", rule.toggleFlashlightOnOpen)
+        put("showFloatingBubble", rule.showFloatingBubble)
+        if (rule.floatingQuickReplyText != null) put("floatingQuickReplyText", rule.floatingQuickReplyText)
+        else put("floatingQuickReplyText", JsonNull)
+    }
+
     fun exportRuleToJson(rule: AutomationRule): String {
-        val json = JSONObject().apply {
-            put("schema", "vpnflow_workflow_v$SCHEMA_VERSION")
-            put("ruleName", rule.ruleName)
-            put("triggerType", rule.triggerType)
-            put("scheduledHour", rule.scheduledHour)
-            put("scheduledMinute", rule.scheduledMinute)
-            put("targetAppPackages", JSONArray(rule.targetAppPackages))
-            put("vpnAppPackage", rule.vpnAppPackage)
-            put("vpnAppLabel", rule.vpnAppLabel)
-            put("connectOnOpen", rule.connectOnOpen)
-            put("disconnectOnClose", rule.disconnectOnClose)
-            put("autoReturnToTarget", rule.autoReturnToTarget)
-            put("delayMs", rule.delayMs)
-            put("strategy", rule.strategy.key)
-            put("wireGuardTunnelName", rule.wireGuardTunnelName ?: JSONObject.NULL)
-            put("autoRestoreState", rule.autoRestoreState)
-            put("targetBrightnessPercent", rule.targetBrightnessPercent ?: JSONObject.NULL)
-            put("enableDndOnOpen", rule.enableDndOnOpen)
-            put("targetMediaVolumePercent", rule.targetMediaVolumePercent ?: JSONObject.NULL)
-            put("toggleFlashlightOnOpen", rule.toggleFlashlightOnOpen)
-            put("showFloatingBubble", rule.showFloatingBubble)
-            put("floatingQuickReplyText", rule.floatingQuickReplyText ?: JSONObject.NULL)
-        }
-        return json.toString(2)
+        return prettyJson.encodeToString(JsonObject.serializer(), buildRuleJsonObject(rule))
     }
 
     fun exportRuleCompactJson(rule: AutomationRule): String {
-        return JSONObject(exportRuleToJson(rule)).toString()
+        return compactJsonFormat.encodeToString(JsonObject.serializer(), buildRuleJsonObject(rule))
     }
 
-    fun importRuleFromJson(rawJson: String): Result<AutomationRule> {
+    fun exportEncryptedRuleJson(rule: AutomationRule, password: String): Result<String> {
+        val plain = exportRuleToJson(rule)
+        return RuleBackupCrypto.encrypt(plain, password)
+    }
+
+    fun isEncryptedPayload(raw: String): Boolean = RuleBackupCrypto.isEncryptedPayload(raw)
+
+    fun importRuleFromJson(rawJson: String, password: String? = null): Result<AutomationRule> {
         return runCatching {
-            val json = JSONObject(rawJson.trim())
-            val targetsArr = json.optJSONArray("targetAppPackages") ?: JSONArray()
-            val targets = buildList {
-                for (i in 0 until targetsArr.length()) {
-                    val pkg = targetsArr.optString(i).trim()
-                    if (pkg.isNotEmpty()) add(pkg)
-                }
+            val resolvedJson = if (RuleBackupCrypto.isEncryptedPayload(rawJson)) {
+                val pwd = password?.takeIf { it.isNotEmpty() }
+                    ?: throw IllegalArgumentException("Password required for encrypted backup.")
+                RuleBackupCrypto.decrypt(rawJson, pwd).getOrThrow()
+            } else {
+                rawJson.trim()
             }
-            val ruleName = json.getString("ruleName").ifBlank { "Imported Workflow" }
-            val vpnPkg = json.optString("vpnAppPackage", "")
-            val vpnLabel = json.optString("vpnAppLabel", vpnPkg.ifBlank { "VPN" })
+            val json = Json.parseToJsonElement(resolvedJson).jsonObject
+            val targets = json["targetAppPackages"]
+                ?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+            val ruleName = json["ruleName"]?.jsonPrimitive?.contentOrNull?.ifBlank { "Imported Workflow" }
+                ?: throw IllegalArgumentException("Missing ruleName")
+            val vpnPkg = json["vpnAppPackage"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val vpnLabel = json["vpnAppLabel"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
+                ?: vpnPkg.ifBlank { "VPN" }
 
             AutomationRule(
                 ruleName = ruleName,
-                triggerType = TriggerType.fromKey(json.optString("triggerType")).key,
-                scheduledHour = json.optInt("scheduledHour", 22).coerceIn(0, 23),
-                scheduledMinute = json.optInt("scheduledMinute", 0).coerceIn(0, 59),
+                triggerType = TriggerType.fromKey(json["triggerType"]?.jsonPrimitive?.contentOrNull).key,
+                scheduledHour = (json["scheduledHour"]?.jsonPrimitive?.intOrNull ?: 22).coerceIn(0, 23),
+                scheduledMinute = (json["scheduledMinute"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 59),
                 targetAppPackages = targets,
                 vpnAppPackage = vpnPkg,
                 vpnAppLabel = vpnLabel,
-                connectOnOpen = json.optBoolean("connectOnOpen", true),
-                disconnectOnClose = json.optBoolean("disconnectOnClose", true),
-                autoReturnToTarget = json.optBoolean("autoReturnToTarget", true),
+                connectOnOpen = json["connectOnOpen"]?.jsonPrimitive?.booleanOrNull ?: true,
+                disconnectOnClose = json["disconnectOnClose"]?.jsonPrimitive?.booleanOrNull ?: true,
+                autoReturnToTarget = json["autoReturnToTarget"]?.jsonPrimitive?.booleanOrNull ?: true,
                 isEnabled = true,
-                delayMs = json.optLong("delayMs", 1500L).coerceIn(300L, 10_000L),
-                strategy = VpnExecutionStrategy.fromKey(json.optString("strategy")),
-                wireGuardTunnelName = json.optString("wireGuardTunnelName").takeIf {
-                    it.isNotBlank() && it != "null"
-                },
-                autoRestoreState = json.optBoolean("autoRestoreState", true),
-                targetBrightnessPercent = if (json.isNull("targetBrightnessPercent")) null
-                else json.optInt("targetBrightnessPercent").coerceIn(5, 100),
-                enableDndOnOpen = json.optBoolean("enableDndOnOpen", false),
-                targetMediaVolumePercent = if (json.isNull("targetMediaVolumePercent")) null
-                else json.optInt("targetMediaVolumePercent").coerceIn(0, 100),
-                toggleFlashlightOnOpen = json.optBoolean("toggleFlashlightOnOpen", false),
-                showFloatingBubble = json.optBoolean("showFloatingBubble", false),
-                floatingQuickReplyText = json.optString("floatingQuickReplyText").takeIf {
-                    it.isNotBlank() && it != "null"
-                }
+                delayMs = (json["delayMs"]?.jsonPrimitive?.longOrNull ?: 1500L).coerceIn(300L, 10_000L),
+                strategy = VpnExecutionStrategy.fromKey(json["strategy"]?.jsonPrimitive?.contentOrNull),
+                wireGuardTunnelName = json["wireGuardTunnelName"]
+                    ?.takeIf { it !is JsonNull }
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    ?.takeIf { it.isNotBlank() && it != "null" },
+                autoRestoreState = json["autoRestoreState"]?.jsonPrimitive?.booleanOrNull ?: true,
+                targetBrightnessPercent = json["targetBrightnessPercent"]
+                    ?.takeIf { it !is JsonNull }
+                    ?.jsonPrimitive
+                    ?.intOrNull
+                    ?.coerceIn(5, 100),
+                enableDndOnOpen = json["enableDndOnOpen"]?.jsonPrimitive?.booleanOrNull ?: false,
+                targetMediaVolumePercent = json["targetMediaVolumePercent"]
+                    ?.takeIf { it !is JsonNull }
+                    ?.jsonPrimitive
+                    ?.intOrNull
+                    ?.coerceIn(0, 100),
+                toggleFlashlightOnOpen = json["toggleFlashlightOnOpen"]?.jsonPrimitive?.booleanOrNull ?: false,
+                showFloatingBubble = json["showFloatingBubble"]?.jsonPrimitive?.booleanOrNull ?: false,
+                floatingQuickReplyText = json["floatingQuickReplyText"]
+                    ?.takeIf { it !is JsonNull }
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    ?.takeIf { it.isNotBlank() && it != "null" }
             )
         }
     }

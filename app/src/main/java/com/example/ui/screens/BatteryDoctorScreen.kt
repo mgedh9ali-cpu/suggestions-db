@@ -137,7 +137,7 @@ fun BatteryDoctorScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = null
+                            contentDescription = strings.refreshLabel
                         )
                     }
                 }

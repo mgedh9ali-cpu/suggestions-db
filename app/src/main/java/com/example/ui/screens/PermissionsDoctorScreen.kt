@@ -137,7 +137,7 @@ fun PermissionsDoctorScreen(
                                     onClick = onRefresh,
                                     modifier = Modifier.testTag("doctor_refresh_button")
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null)
+                                    Icon(Icons.Default.Refresh, contentDescription = strings.refreshLabel)
                                 }
                             }
                             Text(

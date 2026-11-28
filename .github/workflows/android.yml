@@ -23,8 +23,29 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest"
+      - name: Ensure Gradle Wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Verify Gradle Wrapper version
+        run: ./gradlew --version
+
+      - name: Run Full Unit Test Suite
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Generate temporary debug keystore if missing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build Debug AndroidTest APK
+        run: ./gradlew :app:assembleDebugAndroidTest
