@@ -46,6 +46,7 @@ class VpnMonitorForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var preferencesRepository: UserPreferencesRepository
     private lateinit var ruleRepository: AutomationRuleRepository
+    private lateinit var triggerMonitorHelper: TriggerMonitorHelper
 
     override fun onCreate() {
         super.onCreate()
@@ -55,6 +56,8 @@ class VpnMonitorForegroundService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(activeCount = 0, masterEnabled = true, isArabic = true))
         AutomationRuntimeState.setForegroundServiceRunning(true)
+        triggerMonitorHelper = TriggerMonitorHelper(applicationContext, serviceScope)
+        triggerMonitorHelper.start()
 
         serviceScope.launch {
             combine(
@@ -86,6 +89,9 @@ class VpnMonitorForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::triggerMonitorHelper.isInitialized) {
+            triggerMonitorHelper.stop()
+        }
         AutomationRuntimeState.setForegroundServiceRunning(false)
         serviceScope.cancel()
     }

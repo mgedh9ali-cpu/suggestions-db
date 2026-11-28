@@ -3,6 +3,7 @@ package com.example.automation
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -12,7 +13,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.data.local.FailedReasonCode
 
 data class DeviceHealthStatus(
     val manufacturer: String,
@@ -21,6 +24,10 @@ data class DeviceHealthStatus(
     val isAccessibilityEnabled: Boolean,
     val isIgnoringBatteryOptimization: Boolean,
     val isNotificationsGranted: Boolean,
+    val isOverlayGranted: Boolean,
+    val isNotificationListenerEnabled: Boolean,
+    val isWriteSettingsGranted: Boolean,
+    val isDndPolicyGranted: Boolean,
     val oemFamily: OemFamily,
     val hasDirectOemSettingsIntent: Boolean
 )
@@ -47,6 +54,10 @@ class OemCompatibilityManager(private val context: Context) {
             isAccessibilityEnabled = isAccessibilityServiceEnabled(),
             isIgnoringBatteryOptimization = isIgnoringBatteryOptimizations(),
             isNotificationsGranted = isNotificationsPermissionGranted(),
+            isOverlayGranted = isOverlayPermissionGranted(),
+            isNotificationListenerEnabled = isNotificationListenerEnabled(),
+            isWriteSettingsGranted = isWriteSettingsGranted(),
+            isDndPolicyGranted = isDndPolicyGranted(),
             oemFamily = oem,
             hasDirectOemSettingsIntent = resolveOemAutostartIntent(oem) != null
         )
@@ -94,6 +105,21 @@ class OemCompatibilityManager(private val context: Context) {
         }
     }
 
+    fun isOverlayPermissionGranted(): Boolean = Settings.canDrawOverlays(context)
+
+    fun isNotificationListenerEnabled(): Boolean {
+        return NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName)
+    }
+
+    fun isWriteSettingsGranted(): Boolean = Settings.System.canWrite(context)
+
+    fun isDndPolicyGranted(): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        return nm.isNotificationPolicyAccessGranted
+    }
+
     fun openAccessibilitySettings(): Boolean {
         return launchIntentSafe(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
@@ -105,6 +131,43 @@ class OemCompatibilityManager(private val context: Context) {
         }
         return launchIntentSafe(direct) ||
             launchIntentSafe(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    fun openOverlaySettings(): Boolean {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        return launchIntentSafe(intent)
+    }
+
+    fun openNotificationListenerSettings(): Boolean {
+        return launchIntentSafe(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    fun openWriteSettings(): Boolean {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        return launchIntentSafe(intent)
+    }
+
+    fun openDndPolicySettings(): Boolean {
+        return launchIntentSafe(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+    }
+
+    fun fixPermissionByReasonCode(code: FailedReasonCode): Boolean {
+        return when (code) {
+            FailedReasonCode.ACCESSIBILITY_OFF -> openAccessibilitySettings()
+            FailedReasonCode.BATTERY_RESTRICTED -> requestIgnoreBatteryOptimization()
+            FailedReasonCode.OVERLAY_OFF -> openOverlaySettings()
+            FailedReasonCode.NOTIFICATION_ACCESS_OFF -> openNotificationListenerSettings()
+            FailedReasonCode.WRITE_SETTINGS_OFF -> openWriteSettings()
+            FailedReasonCode.DND_POLICY_OFF -> openDndPolicySettings()
+            FailedReasonCode.VPN_BUTTON_NOT_FOUND -> openAccessibilitySettings()
+            FailedReasonCode.NONE -> false
+        }
     }
 
     fun openOemAutostartSettings(): Boolean {

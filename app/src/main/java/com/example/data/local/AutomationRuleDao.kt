@@ -34,6 +34,9 @@ interface AutomationRuleDao {
     @Delete
     suspend fun deleteRule(rule: AutomationRule)
 
+    @Query("DELETE FROM automation_rules WHERE id IN (:ids)")
+    suspend fun deleteRulesByIds(ids: List<Long>)
+
     @Query("UPDATE automation_rules SET isEnabled = :enabled WHERE id = :id")
     suspend fun setRuleEnabled(id: Long, enabled: Boolean)
 

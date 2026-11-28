@@ -41,6 +41,31 @@ data class GeneratedRuleDraft(
     val explanation: String
 )
 
+enum class VoiceCommandIntentType {
+    TRIGGER_RULE,
+    CREATE_RULE,
+    UNSUPPORTED
+}
+
+enum class VoiceRuleAction {
+    ENABLE,
+    DISABLE,
+    TOGGLE,
+    CONNECT,
+    DISCONNECT
+}
+
+data class VoiceAutomationInterpretation(
+    val intentType: VoiceCommandIntentType,
+    val matchedRuleName: String,
+    val ruleAction: VoiceRuleAction,
+    val newRuleDraft: GeneratedRuleDraft?,
+    val autoRestoreState: Boolean,
+    val enableDndOnOpen: Boolean,
+    val targetBrightnessPercent: Int?,
+    val assistantMessage: String
+)
+
 class AiAutomationRepository {
 
     companion object {
@@ -129,6 +154,147 @@ class AiAutomationRepository {
         )
     }
 
+    private val visionClickSchema = Schema.obj(
+        properties = mapOf(
+            "found" to Schema.boolean(description = "Whether the requested button is visible on screen"),
+            "normalizedX" to Schema.double(description = "Normalized horizontal center coordinate from 0.0 (left) to 1.0 (right)"),
+            "normalizedY" to Schema.double(description = "Normalized vertical center coordinate from 0.0 (top) to 1.0 (bottom)"),
+            "buttonLabel" to Schema.string(description = "Short label or description of the located button")
+        )
+    )
+
+    private val visionClickModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = MODEL_RULE_PARSER,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = visionClickSchema
+            }
+        )
+    }
+
+    private val smartReplyModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = MODEL_RULE_PARSER,
+            systemInstruction = content {
+                text(
+                    "You generate very short, natural, polite auto-reply messages (1 sentence max) " +
+                        "in the same language as the incoming message (Arabic or English). " +
+                        "Do not include quotes or markdown."
+                )
+            }
+        )
+    }
+
+    private val voiceCommandSchema = Schema.obj(
+        properties = mapOf(
+            "intentType" to Schema.enumeration(
+                values = listOf("TRIGGER_RULE", "CREATE_RULE", "UNSUPPORTED"),
+                description = "Whether the user wants to trigger/toggle/run an existing rule, create a new automation rule, or something else"
+            ),
+            "matchedRuleName" to Schema.string(
+                description = "Exact or closest name of an existing rule when intentType is TRIGGER_RULE, otherwise empty string"
+            ),
+            "ruleAction" to Schema.enumeration(
+                values = listOf("ENABLE", "DISABLE", "TOGGLE", "CONNECT", "DISCONNECT"),
+                description = "Action to run on existing rule when intentType is TRIGGER_RULE"
+            ),
+            "ruleName" to Schema.string(
+                description = "Concise rule name when intentType is CREATE_RULE"
+            ),
+            "targetAppNamesOrPackages" to Schema.array(
+                items = Schema.string(),
+                description = "Target app names or package names when intentType is CREATE_RULE"
+            ),
+            "vpnAppNameOrPackage" to Schema.string(
+                description = "VPN app name or package mentioned, or 'auto', or 'none' if purely device settings"
+            ),
+            "connectOnOpen" to Schema.boolean(description = "Connect VPN when target app opens"),
+            "disconnectOnClose" to Schema.boolean(description = "Disconnect VPN when exiting target app"),
+            "autoReturnToTarget" to Schema.boolean(description = "Return user to target app after toggling VPN"),
+            "autoRestoreState" to Schema.boolean(description = "Revert settings on exit"),
+            "enableDndOnOpen" to Schema.boolean(description = "Enable Do Not Disturb when target app opens"),
+            "targetBrightnessPercent" to Schema.integer(description = "Optional brightness percent 0..100, or -1 if unchanged"),
+            "delayMs" to Schema.integer(description = "Debounce delay in ms, e.g. 1500"),
+            "strategy" to Schema.enumeration(
+                values = listOf("SMART_UI_CLICK", "DIRECT_INTENT", "QUICK_SETTINGS_TILE"),
+                description = "VPN execution strategy"
+            ),
+            "assistantMessage" to Schema.string(
+                description = "Short confirmation message in the user's language (Arabic or English)"
+            )
+        )
+    )
+
+    private val voiceCommandModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = MODEL_RULE_PARSER,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = voiceCommandSchema
+            },
+            systemInstruction = content {
+                text(
+                    "You are VpnFlow's voice command router for Android VPN & app automation. " +
+                        "Given a spoken command (Arabic or English), the user's saved rules, and installed apps: " +
+                        "1) Choose TRIGGER_RULE if the user asks to run, start, connect, stop, disconnect, enable, disable, or toggle an existing rule (e.g., 'شغّل اختصار تيليغرام', 'activate Telegram VPN', 'stop reading rule'). Pick the closest existing rule name in matchedRuleName and choose CONNECT/DISCONNECT/ENABLE/DISABLE/TOGGLE. " +
+                        "2) Choose CREATE_RULE if the user describes a new automation (e.g., 'لما افتح تيك توك شغل وايرغارد', 'create a rule for YouTube with ProtonVPN'). Map Arabic app names to standard names. " +
+                        "3) Choose UNSUPPORTED only if the request has nothing to do with automation rules."
+                )
+            }
+        )
+    }
+
+    data class VisionTapTarget(
+        val found: Boolean,
+        val normalizedX: Float,
+        val normalizedY: Float,
+        val buttonLabel: String
+    )
+
+    suspend fun findButtonViaVision(
+        screenshot: android.graphics.Bitmap,
+        targetDescription: String
+    ): VisionTapTarget {
+        val prompt = content {
+            image(screenshot)
+            text(
+                "Locate the exact UI button to '$targetDescription' (e.g. Connect, Disconnect, Confirm, Power, Start, Stop, OK) " +
+                    "in this Android screenshot. Return normalized coordinates (0.0 to 1.0) for its center."
+            )
+        }
+        val response = withTimeout(30_000L) {
+            visionClickModel.generateContent(prompt)
+        }
+        val json = JSONObject(response.text ?: throw IllegalStateException("Empty Vision response"))
+        return VisionTapTarget(
+            found = json.optBoolean("found", false),
+            normalizedX = json.optDouble("normalizedX", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+            normalizedY = json.optDouble("normalizedY", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+            buttonLabel = json.optString("buttonLabel", "Button")
+        )
+    }
+
+    suspend fun generateSmartNotificationReply(
+        senderName: String,
+        incomingMessage: String,
+        fallbackTemplate: String
+    ): String {
+        return try {
+            val prompt = "Sender: $senderName\nMessage: $incomingMessage\nContext: User is busy/driving/studying. " +
+                "Reference hint: $fallbackTemplate. Write a brief polite reply."
+            val response = withTimeout(15_000L) {
+                smartReplyModel.generateContent(prompt)
+            }
+            response.text?.trim()?.takeIf { it.isNotBlank() } ?: fallbackTemplate
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Smart reply fallback used", e)
+            fallbackTemplate
+        }
+    }
+
     suspend fun generateRuleFromNaturalLanguage(
         userPrompt: String,
         installedApps: List<InstalledAppInfo>
@@ -200,6 +366,128 @@ class AiAutomationRepository {
             strategy = strategy,
             explanation = explanation
         )
+    }
+
+    suspend fun interpretVoiceCommand(
+        transcript: String,
+        existingRules: List<AutomationRule>,
+        installedApps: List<InstalledAppInfo>
+    ): VoiceAutomationInterpretation {
+        val rulesSummary = if (existingRules.isEmpty()) {
+            "None"
+        } else {
+            existingRules.joinToString("; ") {
+                "\"${it.ruleName}\" (enabled=${it.isEnabled}, vpn=${it.vpnAppLabel})"
+            }
+        }
+        val appsSummary = installedApps.take(60).joinToString(", ") {
+            "${it.label} (${it.packageName}${if (it.isLikelyVpn) " [VPN]" else ""})"
+        }
+        val prompt = buildString {
+            appendLine("Voice transcript: $transcript")
+            appendLine("Existing saved rules: $rulesSummary")
+            appendLine("Installed apps: $appsSummary")
+        }
+
+        val response = withTimeout(60_000L) {
+            voiceCommandModel.generateContent(prompt)
+        }
+        val jsonText = response.text ?: throw IllegalStateException("Empty voice interpretation response")
+        val json = JSONObject(jsonText)
+
+        val intentType = when (json.optString("intentType").uppercase()) {
+            "TRIGGER_RULE" -> VoiceCommandIntentType.TRIGGER_RULE
+            "CREATE_RULE" -> VoiceCommandIntentType.CREATE_RULE
+            else -> VoiceCommandIntentType.UNSUPPORTED
+        }
+        val matchedRuleName = json.optString("matchedRuleName").trim()
+        val ruleAction = when (json.optString("ruleAction").uppercase()) {
+            "ENABLE" -> VoiceRuleAction.ENABLE
+            "DISABLE" -> VoiceRuleAction.DISABLE
+            "CONNECT" -> VoiceRuleAction.CONNECT
+            "DISCONNECT" -> VoiceRuleAction.DISCONNECT
+            else -> VoiceRuleAction.TOGGLE
+        }
+        val assistantMessage = json.optString("assistantMessage").trim()
+        val autoRestore = json.optBoolean("autoRestoreState", true)
+        val enableDnd = json.optBoolean("enableDndOnOpen", false)
+        val rawBrightness = json.optInt("targetBrightnessPercent", -1)
+        val brightnessPercent = if (rawBrightness in 0..100) rawBrightness else null
+
+        val draft = if (intentType == VoiceCommandIntentType.CREATE_RULE) {
+            val ruleName = json.optString("ruleName").ifBlank { "Voice Shortcut" }
+            val rawTargets = json.optJSONArray("targetAppNamesOrPackages")
+            val targetHints = buildList {
+                if (rawTargets != null) {
+                    for (i in 0 until rawTargets.length()) {
+                        val item = rawTargets.optString(i).trim()
+                        if (item.isNotBlank()) add(item)
+                    }
+                }
+            }
+            val matchedTargets = mutableListOf<InstalledAppInfo>()
+            val unmatchedHints = mutableListOf<String>()
+            for (hint in targetHints) {
+                val match = findBestAppMatch(hint, installedApps.filter { !it.isLikelyVpn })
+                    ?: findBestAppMatch(hint, installedApps)
+                if (match != null) {
+                    if (matchedTargets.none { it.packageName == match.packageName }) {
+                        matchedTargets.add(match)
+                    }
+                } else {
+                    unmatchedHints.add(hint)
+                }
+            }
+            val vpnHint = json.optString("vpnAppNameOrPackage", "auto").trim()
+            val vpnCandidates = installedApps.filter { it.isLikelyVpn }
+            val selectedVpn = when {
+                vpnHint.equals("none", ignoreCase = true) -> null
+                vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank() -> vpnCandidates.firstOrNull()
+                else -> findBestAppMatch(vpnHint, vpnCandidates)
+                    ?: findBestAppMatch(vpnHint, installedApps)
+                    ?: vpnCandidates.firstOrNull()
+            }
+            GeneratedRuleDraft(
+                ruleName = ruleName,
+                matchedTargetApps = matchedTargets,
+                unmatchedTargetHints = unmatchedHints,
+                selectedVpnApp = selectedVpn,
+                connectOnOpen = json.optBoolean("connectOnOpen", true),
+                disconnectOnClose = json.optBoolean("disconnectOnClose", true),
+                autoReturnToTarget = json.optBoolean("autoReturnToTarget", true),
+                delayMs = json.optLong("delayMs", 1500L).coerceIn(300L, 10_000L),
+                strategy = VpnExecutionStrategy.fromKey(json.optString("strategy")),
+                explanation = assistantMessage
+            )
+        } else {
+            null
+        }
+
+        return VoiceAutomationInterpretation(
+            intentType = intentType,
+            matchedRuleName = matchedRuleName,
+            ruleAction = ruleAction,
+            newRuleDraft = draft,
+            autoRestoreState = autoRestore,
+            enableDndOnOpen = enableDnd,
+            targetBrightnessPercent = brightnessPercent,
+            assistantMessage = assistantMessage
+        )
+    }
+
+    fun findMatchingExistingRule(hint: String, rules: List<AutomationRule>): AutomationRule? {
+        val cleaned = hint.trim().lowercase()
+        if (cleaned.isEmpty() || rules.isEmpty()) return null
+
+        return rules.firstOrNull { it.ruleName.trim().equals(cleaned, ignoreCase = true) }
+            ?: rules.firstOrNull {
+                val name = it.ruleName.trim().lowercase()
+                name.contains(cleaned) || cleaned.contains(name)
+            }
+            ?: rules.firstOrNull { rule ->
+                val tokens = cleaned.split(Regex("\\s+")).filter { it.length >= 2 }
+                tokens.any { token -> rule.ruleName.lowercase().contains(token) }
+            }
     }
 
     suspend fun transcribeMicrophoneAudio(wavBytes: ByteArray, isArabicPreferred: Boolean): String {

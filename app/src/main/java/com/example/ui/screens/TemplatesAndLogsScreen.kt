@@ -1,0 +1,668 @@
+package com.example.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.local.ExecutionLogEntity
+import com.example.data.local.ExecutionStatus
+import com.example.data.local.FailedReasonCode
+import com.example.data.local.NotificationRuleEntity
+import com.example.data.templates.StarterTemplateItem
+import com.example.data.templates.StarterTemplatesProvider
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.StatusConnected
+import com.example.ui.theme.StatusWarning
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TemplatesAndLogsScreen(
+    executionLogs: List<ExecutionLogEntity>,
+    notificationRules: List<NotificationRuleEntity>,
+    onInstallTemplate: (StarterTemplateItem) -> Unit,
+    onImportJson: (String, (Boolean) -> Unit) -> Unit,
+    onSaveNotificationRule: (NotificationRuleEntity) -> Unit,
+    onToggleNotificationRule: (NotificationRuleEntity, Boolean) -> Unit,
+    onDeleteNotificationRule: (NotificationRuleEntity) -> Unit,
+    onClearLogs: () -> Unit,
+    onFixPermission: (FailedReasonCode) -> Unit,
+    onBack: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    BackHandler(onBack = onBack)
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showPasteJsonDialog by remember { mutableStateOf(false) }
+    var showAddNotifRuleDialog by remember { mutableStateOf(false) }
+
+    val openJsonFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (content != null) {
+                onImportJson(content) { ok ->
+                    Toast.makeText(
+                        context,
+                        if (ok) strings.importSuccessToast else strings.importErrorToast,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                Toast.makeText(context, strings.importErrorToast, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(strings.hubTitle) },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("hub_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.widthIn(max = 720.dp)
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text(strings.hubTabTemplates, maxLines = 1) },
+                    modifier = Modifier.testTag("hub_tab_templates")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text(strings.hubTabLogs, maxLines = 1) },
+                    modifier = Modifier.testTag("hub_tab_logs")
+                )
+            }
+
+            if (selectedTab == 0) {
+                TemplatesAndImportTab(
+                    notificationRules = notificationRules,
+                    onInstallTemplate = { template ->
+                        onInstallTemplate(template)
+                        Toast.makeText(context, strings.templateInstalledToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onOpenPasteDialog = { showPasteJsonDialog = true },
+                    onPickJsonFile = {
+                        openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onOpenAddNotificationRule = { showAddNotifRuleDialog = true },
+                    onToggleNotificationRule = onToggleNotificationRule,
+                    onDeleteNotificationRule = onDeleteNotificationRule
+                )
+            } else {
+                ExecutionLogsTab(
+                    logs = executionLogs,
+                    onClearLogs = onClearLogs,
+                    onFixPermission = onFixPermission
+                )
+            }
+        }
+    }
+
+    if (showPasteJsonDialog) {
+        PasteJsonImportDialog(
+            onDismiss = { showPasteJsonDialog = false },
+            onImport = { raw ->
+                onImportJson(raw) { ok ->
+                    Toast.makeText(
+                        context,
+                        if (ok) strings.importSuccessToast else strings.importErrorToast,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (ok) showPasteJsonDialog = false
+                }
+            }
+        )
+    }
+
+    if (showAddNotifRuleDialog) {
+        AddNotificationRuleDialog(
+            onDismiss = { showAddNotifRuleDialog = false },
+            onSave = { rule ->
+                onSaveNotificationRule(rule)
+                showAddNotifRuleDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TemplatesAndImportTab(
+    notificationRules: List<NotificationRuleEntity>,
+    onInstallTemplate: (StarterTemplateItem) -> Unit,
+    onOpenPasteDialog: () -> Unit,
+    onPickJsonFile: () -> Unit,
+    onOpenAddNotificationRule: () -> Unit,
+    onToggleNotificationRule: (NotificationRuleEntity, Boolean) -> Unit,
+    onDeleteNotificationRule: (NotificationRuleEntity) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val templates = remember { StarterTemplatesProvider.getTemplates() }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Import Row
+        item(key = "import_actions") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenPasteDialog,
+                        modifier = Modifier.testTag("import_json_text_button")
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.importJsonButton)
+                    }
+                    FilledTonalButton(
+                        onClick = onPickJsonFile,
+                        modifier = Modifier.testTag("import_json_file_button")
+                    ) {
+                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.importFromFileButton)
+                    }
+                }
+            }
+        }
+
+        item(key = "templates_header") {
+            Text(
+                text = strings.templatesGalleryTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        items(templates, key = { it.id }) { tpl ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("template_card_${tpl.id}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) tpl.titleAr else tpl.titleEn,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                text = if (strings.isArabic) tpl.categoryAr else tpl.categoryEn,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (strings.isArabic) tpl.descriptionAr else tpl.descriptionEn,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { onInstallTemplate(tpl) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("install_${tpl.id}")
+                    ) {
+                        Icon(Icons.Default.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.installTemplate)
+                    }
+                }
+            }
+        }
+
+        // Notification Rules Header + Add
+        item(key = "notif_rules_header") {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.notificationRulesTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = onOpenAddNotificationRule,
+                    modifier = Modifier.testTag("add_notif_rule_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (strings.isArabic) "إضافة" else "Add")
+                }
+            }
+        }
+
+        items(notificationRules, key = { "notif_${it.id}" }) { nr ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MarkEmailRead,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(nr.ruleName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        val modeLabel = buildString {
+                            if (nr.extractOtpToClipboard) append("OTP ")
+                            if (nr.autoReplyEnabled) {
+                                append(if (nr.useGeminiSmartReply) "• Gemini Smart Reply" else "• Auto-Reply")
+                            }
+                        }
+                        Text(
+                            text = modeLabel.ifBlank { nr.sourceAppPackage },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = nr.isEnabled,
+                        onCheckedChange = { onToggleNotificationRule(nr, it) }
+                    )
+                    IconButton(onClick = { onDeleteNotificationRule(nr) }) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = strings.delete,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExecutionLogsTab(
+    logs: List<ExecutionLogEntity>,
+    onClearLogs: () -> Unit,
+    onFixPermission: (FailedReasonCode) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "logs_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.executionLogsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (logs.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearLogs,
+                        modifier = Modifier.testTag("clear_logs_button")
+                    ) {
+                        Text(strings.clearLogsButton)
+                    }
+                }
+            }
+        }
+
+        if (logs.isEmpty()) {
+            item(key = "empty_logs") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = strings.noLogsYet,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(logs, key = { it.id }) { log ->
+                val statusEnum = runCatching { ExecutionStatus.valueOf(log.status) }
+                    .getOrDefault(ExecutionStatus.SUCCESS)
+                val reasonCode = runCatching { FailedReasonCode.valueOf(log.failedReasonCode) }
+                    .getOrDefault(FailedReasonCode.NONE)
+
+                val (statusIcon, statusTint) = when (statusEnum) {
+                    ExecutionStatus.SUCCESS -> Icons.Default.CheckCircle to StatusConnected
+                    ExecutionStatus.RESTORED -> Icons.Default.Restore to MaterialTheme.colorScheme.primary
+                    ExecutionStatus.FAILED -> Icons.Default.ErrorOutline to MaterialTheme.colorScheme.error
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(statusTint.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(statusIcon, contentDescription = null, tint = statusTint, modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = log.workflowName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${log.actionType} • ${timeFormatter.format(Date(log.timestamp))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = log.detailMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (reasonCode != FailedReasonCode.NONE) {
+                            FilledTonalButton(
+                                onClick = { onFixPermission(reasonCode) },
+                                modifier = Modifier.testTag("quick_fix_${log.id}")
+                            ) {
+                                Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.quickFixButton)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasteJsonImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var rawJson by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.importJsonButton) },
+        text = {
+            OutlinedTextField(
+                value = rawJson,
+                onValueChange = { rawJson = it },
+                placeholder = { Text(strings.pasteJsonHint) },
+                minLines = 5,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onImport(rawJson) },
+                enabled = rawJson.isNotBlank()
+            ) {
+                Text(strings.importJsonButton)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.back)
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddNotificationRuleDialog(
+    onDismiss: () -> Unit,
+    onSave: (NotificationRuleEntity) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var ruleName by remember { mutableStateOf("") }
+    var keywordOrRegex by remember { mutableStateOf("") }
+    var extractOtp by remember { mutableStateOf(true) }
+    var autoReply by remember { mutableStateOf(false) }
+    var useGeminiReply by remember { mutableStateOf(true) }
+    var staticReply by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.notificationRulesTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = ruleName,
+                    onValueChange = { ruleName = it },
+                    label = { Text(strings.ruleNameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = keywordOrRegex,
+                    onValueChange = { keywordOrRegex = it },
+                    label = { Text(if (strings.isArabic) "كلمة مفتاحية أو Regex (اختياري)" else "Keyword / Regex (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ToggleRow(
+                    label = if (strings.isArabic) "استخراج أكواد OTP للحافظة" else "Extract OTP codes to clipboard",
+                    checked = extractOtp,
+                    onCheckedChange = { extractOtp = it }
+                )
+                ToggleRow(
+                    label = if (strings.isArabic) "تفعيل الرد التلقائي" else "Enable Auto-Reply",
+                    checked = autoReply,
+                    onCheckedChange = { autoReply = it }
+                )
+                if (autoReply) {
+                    ToggleRow(
+                        label = if (strings.isArabic) "توليد الرد بذكاء Gemini" else "Generate reply with Gemini AI",
+                        checked = useGeminiReply,
+                        onCheckedChange = { useGeminiReply = it }
+                    )
+                    if (!useGeminiReply) {
+                        OutlinedTextField(
+                            value = staticReply,
+                            onValueChange = { staticReply = it },
+                            label = { Text(strings.quickReplyLabel) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val name = ruleName.trim().ifBlank {
+                        if (strings.isArabic) "قاعدة إشعارات" else "Notification Rule"
+                    }
+                    onSave(
+                        NotificationRuleEntity(
+                            ruleName = name,
+                            sourceAppPackage = "*",
+                            keywordOrRegex = keywordOrRegex.trim(),
+                            extractOtpToClipboard = extractOtp,
+                            autoReplyEnabled = autoReply,
+                            useGeminiSmartReply = useGeminiReply,
+                            staticReplyTemplate = staticReply.trim()
+                        )
+                    )
+                }
+            ) {
+                Text(strings.saveRuleButton.split(" ").first())
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.back)
+            }
+        }
+    )
+}

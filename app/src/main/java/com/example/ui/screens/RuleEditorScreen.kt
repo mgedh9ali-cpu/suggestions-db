@@ -1,19 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,18 +20,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VpnKey
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,29 +44,25 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
+import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
 import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
@@ -91,31 +79,54 @@ fun RuleEditorScreen(
     BackHandler(onBack = onBack)
 
     var ruleName by remember(existingRule) { mutableStateOf(existingRule?.ruleName ?: "") }
+    var triggerType by remember(existingRule) {
+        mutableStateOf(TriggerType.fromKey(existingRule?.triggerType))
+    }
+    var scheduledHour by remember(existingRule) { mutableIntStateOf(existingRule?.scheduledHour ?: 22) }
+    var scheduledMinute by remember(existingRule) { mutableIntStateOf(existingRule?.scheduledMinute ?: 0) }
     var selectedTargetPackages by remember(existingRule) {
         mutableStateOf(existingRule?.targetAppPackages?.toSet() ?: emptySet())
     }
     var selectedVpnPackage by remember(existingRule) {
-        mutableStateOf(existingRule?.vpnAppPackage ?: installedApps.firstOrNull { it.isLikelyVpn }?.packageName.orEmpty())
+        mutableStateOf(
+            existingRule?.vpnAppPackage
+                ?: installedApps.firstOrNull { it.isLikelyVpn }?.packageName.orEmpty()
+        )
     }
     var connectOnOpen by remember(existingRule) { mutableStateOf(existingRule?.connectOnOpen ?: true) }
     var disconnectOnClose by remember(existingRule) { mutableStateOf(existingRule?.disconnectOnClose ?: true) }
     var autoReturn by remember(existingRule) { mutableStateOf(existingRule?.autoReturnToTarget ?: true) }
     var delayMs by remember(existingRule) { mutableFloatStateOf((existingRule?.delayMs ?: 1500L).toFloat()) }
-    var strategy by remember(existingRule) { mutableStateOf(existingRule?.strategy ?: VpnExecutionStrategy.SMART_UI_CLICK) }
+    var strategy by remember(existingRule) {
+        mutableStateOf(existingRule?.strategy ?: VpnExecutionStrategy.SMART_UI_CLICK)
+    }
     var wireGuardTunnel by remember(existingRule) { mutableStateOf(existingRule?.wireGuardTunnelName ?: "") }
     var recordedTapX by remember(existingRule) { mutableStateOf(existingRule?.recordedTapX) }
     var recordedTapY by remember(existingRule) { mutableStateOf(existingRule?.recordedTapY) }
+
+    // Phase 3: Auto-Restore & Flashlight & Contextual Floating Bubble
+    var autoRestoreState by remember(existingRule) { mutableStateOf(existingRule?.autoRestoreState ?: true) }
+    var adjustBrightness by remember(existingRule) { mutableStateOf(existingRule?.targetBrightnessPercent != null) }
+    var targetBrightnessPercent by remember(existingRule) {
+        mutableIntStateOf(existingRule?.targetBrightnessPercent ?: 85)
+    }
+    var adjustVolume by remember(existingRule) { mutableStateOf(existingRule?.targetMediaVolumePercent != null) }
+    var targetMediaVolumePercent by remember(existingRule) {
+        mutableIntStateOf(existingRule?.targetMediaVolumePercent ?: 80)
+    }
+    var enableDndOnOpen by remember(existingRule) { mutableStateOf(existingRule?.enableDndOnOpen ?: false) }
+    var toggleFlashlightOnOpen by remember(existingRule) {
+        mutableStateOf(existingRule?.toggleFlashlightOnOpen ?: false)
+    }
+    var showFloatingBubble by remember(existingRule) { mutableStateOf(existingRule?.showFloatingBubble ?: false) }
+    var floatingQuickReplyText by remember(existingRule) {
+        mutableStateOf(existingRule?.floatingQuickReplyText ?: "")
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var vpnSearchQuery by remember { mutableStateOf("") }
     var showValidationError by remember { mutableStateOf(false) }
     var showCalibrationDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(installedApps) {
-        if (selectedVpnPackage.isBlank()) {
-            selectedVpnPackage = installedApps.firstOrNull { it.isLikelyVpn }?.packageName.orEmpty()
-        }
-    }
 
     val filteredTargetApps = remember(installedApps, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -167,7 +178,6 @@ fun RuleEditorScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Rule Name
                 OutlinedTextField(
                     value = ruleName,
                     onValueChange = {
@@ -182,7 +192,20 @@ fun RuleEditorScreen(
                         .testTag("rule_name_input")
                 )
 
-                // 1. Target Apps Picker
+                // 1. Trigger Type
+                TriggerSelectorCard(
+                    triggerType = triggerType,
+                    scheduledHour = scheduledHour,
+                    scheduledMinute = scheduledMinute,
+                    onSelectTrigger = {
+                        triggerType = it
+                        showValidationError = false
+                    },
+                    onHourChange = { scheduledHour = it },
+                    onMinuteChange = { scheduledMinute = it }
+                )
+
+                // 2. Target Apps Picker
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
@@ -224,7 +247,7 @@ fun RuleEditorScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 240.dp),
+                                .heightIn(max = 220.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(filteredTargetApps, key = { "target_${it.packageName}" }) { app ->
@@ -261,17 +284,14 @@ fun RuleEditorScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = null
-                                    )
+                                    Checkbox(checked = isChecked, onCheckedChange = null)
                                 }
                             }
                         }
                     }
                 }
 
-                // 2. VPN App Picker
+                // 3. Optional VPN App Picker
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
@@ -287,6 +307,28 @@ fun RuleEditorScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selectedVpnPackage.isBlank()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                )
+                                .clickable {
+                                    selectedVpnPackage = ""
+                                    showValidationError = false
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            RadioButton(selected = selectedVpnPackage.isBlank(), onClick = null)
+                            Text(
+                                text = if (strings.isArabic) "بدون VPN (تعديل إعدادات / فلاش فقط)" else "No VPN (Settings / Flashlight only)",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                         OutlinedTextField(
                             value = vpnSearchQuery,
                             onValueChange = { vpnSearchQuery = it },
@@ -300,7 +342,7 @@ fun RuleEditorScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp),
+                                .heightIn(max = 200.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(filteredVpnApps, key = { "vpn_${it.packageName}" }) { app ->
@@ -354,49 +396,57 @@ fun RuleEditorScreen(
                     }
                 }
 
-                // 3. Strategy Selection
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                // 4. Strategy Selection (including Gemini Vision Smart Click)
+                if (selectedVpnPackage.isNotBlank()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(strings.strategySection, style = MaterialTheme.typography.titleMedium)
-                        StrategyOptionRow(
-                            title = strings.strategySmartClick,
-                            desc = strings.strategySmartClickDesc,
-                            selected = strategy == VpnExecutionStrategy.SMART_UI_CLICK,
-                            onSelect = { strategy = VpnExecutionStrategy.SMART_UI_CLICK }
-                        )
-                        StrategyOptionRow(
-                            title = strings.strategyDirectIntent,
-                            desc = strings.strategyDirectIntentDesc,
-                            selected = strategy == VpnExecutionStrategy.DIRECT_INTENT,
-                            onSelect = { strategy = VpnExecutionStrategy.DIRECT_INTENT }
-                        )
-                        if (strategy == VpnExecutionStrategy.DIRECT_INTENT) {
-                            OutlinedTextField(
-                                value = wireGuardTunnel,
-                                onValueChange = { wireGuardTunnel = it },
-                                label = { Text(strings.wireGuardTunnelLabel) },
-                                placeholder = { Text(strings.wireGuardTunnelHint) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(strings.strategySection, style = MaterialTheme.typography.titleMedium)
+                            StrategyOptionRow(
+                                title = strings.strategySmartClick,
+                                desc = strings.strategySmartClickDesc,
+                                selected = strategy == VpnExecutionStrategy.SMART_UI_CLICK,
+                                onSelect = { strategy = VpnExecutionStrategy.SMART_UI_CLICK }
+                            )
+                            StrategyOptionRow(
+                                title = strings.strategyGeminiVision,
+                                desc = strings.strategyGeminiVisionDesc,
+                                selected = strategy == VpnExecutionStrategy.GEMINI_VISION_CLICK,
+                                onSelect = { strategy = VpnExecutionStrategy.GEMINI_VISION_CLICK }
+                            )
+                            StrategyOptionRow(
+                                title = strings.strategyDirectIntent,
+                                desc = strings.strategyDirectIntentDesc,
+                                selected = strategy == VpnExecutionStrategy.DIRECT_INTENT,
+                                onSelect = { strategy = VpnExecutionStrategy.DIRECT_INTENT }
+                            )
+                            if (strategy == VpnExecutionStrategy.DIRECT_INTENT) {
+                                OutlinedTextField(
+                                    value = wireGuardTunnel,
+                                    onValueChange = { wireGuardTunnel = it },
+                                    label = { Text(strings.wireGuardTunnelLabel) },
+                                    placeholder = { Text(strings.wireGuardTunnelHint) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            StrategyOptionRow(
+                                title = strings.strategyQuickSettings,
+                                desc = strings.strategyQuickSettingsDesc,
+                                selected = strategy == VpnExecutionStrategy.QUICK_SETTINGS_TILE,
+                                onSelect = { strategy = VpnExecutionStrategy.QUICK_SETTINGS_TILE }
                             )
                         }
-                        StrategyOptionRow(
-                            title = strings.strategyQuickSettings,
-                            desc = strings.strategyQuickSettingsDesc,
-                            selected = strategy == VpnExecutionStrategy.QUICK_SETTINGS_TILE,
-                            onSelect = { strategy = VpnExecutionStrategy.QUICK_SETTINGS_TILE }
-                        )
                     }
                 }
 
-                // 4. Behavior & Debounce
+                // 5. Behavior & Debounce
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = MaterialTheme.shapes.medium,
@@ -429,50 +479,74 @@ fun RuleEditorScreen(
                     }
                 }
 
-                // 5. Fallback Tap Coordinates Calibration
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                // 6 & 7: Auto-Restore State + Contextual Floating Bubble
+                AutoRestoreAndBubbleCards(
+                    autoRestoreState = autoRestoreState,
+                    adjustBrightness = adjustBrightness,
+                    targetBrightnessPercent = targetBrightnessPercent,
+                    adjustVolume = adjustVolume,
+                    targetMediaVolumePercent = targetMediaVolumePercent,
+                    enableDndOnOpen = enableDndOnOpen,
+                    toggleFlashlightOnOpen = toggleFlashlightOnOpen,
+                    showFloatingBubble = showFloatingBubble,
+                    floatingQuickReplyText = floatingQuickReplyText,
+                    onAutoRestoreChange = { autoRestoreState = it },
+                    onAdjustBrightnessChange = { adjustBrightness = it; showValidationError = false },
+                    onBrightnessPercentChange = { targetBrightnessPercent = it },
+                    onAdjustVolumeChange = { adjustVolume = it; showValidationError = false },
+                    onVolumePercentChange = { targetMediaVolumePercent = it },
+                    onEnableDndChange = { enableDndOnOpen = it; showValidationError = false },
+                    onToggleFlashlightChange = { toggleFlashlightOnOpen = it; showValidationError = false },
+                    onShowFloatingBubbleChange = { showFloatingBubble = it; showValidationError = false },
+                    onQuickReplyTextChange = { floatingQuickReplyText = it }
+                )
+
+                // 8. Fallback Tap Coordinates Calibration
+                if (selectedVpnPackage.isNotBlank()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(strings.tapCalibrationSection, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            strings.tapCalibrationDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val coordText = if (recordedTapX != null && recordedTapY != null) {
-                            strings.tapCalibrationSet(
-                                ((recordedTapX ?: 0f) * 100).roundToInt(),
-                                ((recordedTapY ?: 0f) * 100).roundToInt()
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(strings.tapCalibrationSection, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                strings.tapCalibrationDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else {
-                            strings.tapCalibrationNotSet
-                        }
-                        Text(
-                            text = coordText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = { showCalibrationDialog = true },
-                                modifier = Modifier.testTag("calibrate_tap_button")
-                            ) {
-                                Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.calibrateTapButton)
+                            val coordText = if (recordedTapX != null && recordedTapY != null) {
+                                strings.tapCalibrationSet(
+                                    ((recordedTapX ?: 0f) * 100).roundToInt(),
+                                    ((recordedTapY ?: 0f) * 100).roundToInt()
+                                )
+                            } else {
+                                strings.tapCalibrationNotSet
                             }
-                            if (recordedTapX != null) {
-                                TextButton(onClick = {
-                                    recordedTapX = null
-                                    recordedTapY = null
-                                }) {
-                                    Text(strings.clearTapButton)
+                            Text(
+                                text = coordText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(
+                                    onClick = { showCalibrationDialog = true },
+                                    modifier = Modifier.testTag("calibrate_tap_button")
+                                ) {
+                                    Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.calibrateTapButton)
+                                }
+                                if (recordedTapX != null) {
+                                    TextButton(onClick = {
+                                        recordedTapX = null
+                                        recordedTapY = null
+                                    }) {
+                                        Text(strings.clearTapButton)
+                                    }
                                 }
                             }
                         }
@@ -496,30 +570,49 @@ fun RuleEditorScreen(
 
                 Button(
                     onClick = {
-                        if (ruleName.isBlank() || selectedTargetPackages.isEmpty() || selectedVpnPackage.isBlank()) {
+                        val hasAnyAction = selectedVpnPackage.isNotBlank() ||
+                            adjustBrightness || adjustVolume || enableDndOnOpen ||
+                            toggleFlashlightOnOpen || showFloatingBubble
+                        val missingApps = triggerType == TriggerType.APP_OPEN_CLOSE && selectedTargetPackages.isEmpty()
+
+                        if (ruleName.isBlank() || missingApps || !hasAnyAction) {
                             showValidationError = true
                             return@Button
                         }
-                        val vpnLabel = installedApps
-                            .firstOrNull { it.packageName == selectedVpnPackage }?.label
-                            ?: selectedVpnPackage
+
+                        val vpnLabel = if (selectedVpnPackage.isBlank()) {
+                            ""
+                        } else {
+                            installedApps.firstOrNull { it.packageName == selectedVpnPackage }?.label
+                                ?: selectedVpnPackage
+                        }
 
                         onSave(
                             AutomationRule(
                                 id = existingRule?.id ?: 0L,
                                 ruleName = ruleName.trim(),
+                                triggerType = triggerType.key,
+                                scheduledHour = scheduledHour,
+                                scheduledMinute = scheduledMinute,
                                 targetAppPackages = selectedTargetPackages.toList(),
                                 vpnAppPackage = selectedVpnPackage,
                                 vpnAppLabel = vpnLabel,
-                                connectOnOpen = connectOnOpen,
-                                disconnectOnClose = disconnectOnClose,
-                                autoReturnToTarget = autoReturn,
+                                connectOnOpen = connectOnOpen && selectedVpnPackage.isNotBlank(),
+                                disconnectOnClose = disconnectOnClose && selectedVpnPackage.isNotBlank(),
+                                autoReturnToTarget = autoReturn && selectedVpnPackage.isNotBlank(),
                                 isEnabled = existingRule?.isEnabled ?: true,
                                 delayMs = delayMs.roundToInt().toLong(),
                                 strategy = strategy,
                                 recordedTapX = recordedTapX,
                                 recordedTapY = recordedTapY,
                                 wireGuardTunnelName = wireGuardTunnel.trim().ifBlank { null },
+                                autoRestoreState = autoRestoreState,
+                                targetBrightnessPercent = if (adjustBrightness) targetBrightnessPercent else null,
+                                enableDndOnOpen = enableDndOnOpen,
+                                targetMediaVolumePercent = if (adjustVolume) targetMediaVolumePercent else null,
+                                toggleFlashlightOnOpen = toggleFlashlightOnOpen,
+                                showFloatingBubble = showFloatingBubble,
+                                floatingQuickReplyText = floatingQuickReplyText.trim().ifBlank { null },
                                 createdAt = existingRule?.createdAt ?: System.currentTimeMillis()
                             )
                         )
@@ -551,169 +644,4 @@ fun RuleEditorScreen(
             }
         )
     }
-}
-
-@Composable
-private fun AppIconBadge(app: InstalledAppInfo) {
-    if (app.icon != null) {
-        Image(
-            bitmap = app.icon,
-            contentDescription = app.label,
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = app.label.take(1).uppercase(),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
-    }
-}
-
-@Composable
-private fun StrategyOptionRow(
-    title: String,
-    desc: String,
-    selected: Boolean,
-    onSelect: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onSelect)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        RadioButton(selected = selected, onClick = onSelect)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun TapCalibrationDialog(
-    initialX: Float,
-    initialY: Float,
-    onDismiss: () -> Unit,
-    onConfirm: (Float, Float) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    var normX by remember { mutableFloatStateOf(initialX) }
-    var normY by remember { mutableFloatStateOf(initialY) }
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.calibrateTapButton) },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    strings.tapPadInstructions,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Box(
-                    modifier = Modifier
-                        .width(190.dp)
-                        .aspectRatio(9f / 16f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(2.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
-                        .pointerInput(Unit) {
-                            detectTapGestures { offset ->
-                                normX = (offset.x / size.width).coerceIn(0.05f, 0.95f)
-                                normY = (offset.y / size.height).coerceIn(0.05f, 0.95f)
-                            }
-                        }
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        // Subtle alignment crosshairs
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(size.width / 2f, 0f),
-                            end = Offset(size.width / 2f, size.height),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(0f, size.height / 2f),
-                            end = Offset(size.width, size.height / 2f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        val cx = normX * size.width
-                        val cy = normY * size.height
-                        drawCircle(
-                            color = primaryColor.copy(alpha = 0.25f),
-                            radius = 22.dp.toPx(),
-                            center = Offset(cx, cy)
-                        )
-                        drawCircle(
-                            color = primaryColor,
-                            radius = 12.dp.toPx(),
-                            center = Offset(cx, cy),
-                            style = Stroke(width = 2.5.dp.toPx())
-                        )
-                        drawCircle(
-                            color = primaryColor,
-                            radius = 4.dp.toPx(),
-                            center = Offset(cx, cy)
-                        )
-                    }
-                }
-                Text(
-                    text = "X: ${(normX * 100).roundToInt()}%  •  Y: ${(normY * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onConfirm(normX, normY) }) {
-                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(strings.saveRuleButton.split(" ").first())
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.back)
-            }
-        }
-    )
 }

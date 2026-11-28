@@ -1,8 +1,7 @@
 package com.example.ui.viewmodel
 
-import android.app.Application
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAutomationRepository
 import com.example.ai.AudioRecorderHelper
@@ -10,7 +9,6 @@ import com.example.ai.GeneratedRuleDraft
 import com.example.ai.PcmAudioPlayer
 import com.example.automation.OemCompatibilityManager
 import com.example.data.apps.InstalledAppInfo
-import com.example.data.local.AppDatabase
 import com.example.data.local.AutomationRule
 import com.example.data.local.VpnExecutionStrategy
 import com.example.data.repository.AutomationRuleRepository
@@ -18,6 +16,7 @@ import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -31,6 +30,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import javax.inject.Inject
 
 sealed interface RuleAiState {
     data object Idle : RuleAiState
@@ -54,19 +54,18 @@ sealed interface LiveVoiceUiState {
     data class Error(val message: String) : LiveVoiceUiState
 }
 
-class AiStudioViewModel(application: Application) : AndroidViewModel(application) {
+@HiltViewModel
+class AiStudioViewModel @Inject constructor(
+    private val aiRepository: AiAutomationRepository,
+    private val ruleRepository: AutomationRuleRepository,
+    private val oemManager: OemCompatibilityManager,
+    private val audioRecorder: AudioRecorderHelper,
+    private val pcmPlayer: PcmAudioPlayer
+) : ViewModel() {
 
     companion object {
         private const val TAG = "AiStudioViewModel"
     }
-
-    private val aiRepository = AiAutomationRepository()
-    private val ruleRepository = AutomationRuleRepository(
-        AppDatabase.getInstance(application).automationRuleDao()
-    )
-    private val oemManager = OemCompatibilityManager(application)
-    private val audioRecorder = AudioRecorderHelper()
-    private val pcmPlayer = PcmAudioPlayer()
 
     private val _promptText = MutableStateFlow("")
     val promptText: StateFlow<String> = _promptText.asStateFlow()

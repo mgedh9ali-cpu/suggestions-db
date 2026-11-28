@@ -1,21 +1,38 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Preserve stack trace line numbers and source filenames for R8 release builds
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Kotlin & Kotlinx Serialization
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keep,includedescriptorclasses class com.example.**$$serializer { *; }
+-keepclassmembers class com.example.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Moshi & Workflow Share Models
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class com.example.data.share.** { *; }
+-keepclassmembers class com.squareup.moshi.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room Entities & Database
+-keep class * extends androidx.room.RoomDatabase
+-keep class com.example.data.local.** { *; }
+
+# Hilt & Dagger
+-keep class dagger.hilt.** { *; }
+-keep class javax.inject.** { *; }
+
+# Android Components (Activities, Services)
+-keep public class com.example.VpnFlowApplication
+-keep public class com.example.MainActivity
+-keep public class com.example.automation.** extends android.app.Service
+-keep public class com.example.automation.** extends android.accessibilityservice.AccessibilityService
+-keep public class com.example.automation.** extends android.app.Activity
+
+# Firebase AI Logic & App Check
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**

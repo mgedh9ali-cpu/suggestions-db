@@ -48,8 +48,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,21 +62,27 @@ import com.example.ui.i18n.ArabicStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AiStudioScreen
+import com.example.ui.screens.BatteryDoctorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PermissionsDoctorScreen
 import com.example.ui.screens.RuleEditorScreen
+import com.example.ui.screens.TemplatesAndLogsScreen
 import com.example.ui.theme.VpnFlowTheme
 import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.DashboardViewModel
+import dagger.hilt.android.AndroidEntryPoint
 
 object VpnFlowRoutes {
     const val HOME = "home"
     const val AI_STUDIO = "ai_studio"
     const val DOCTOR = "doctor"
+    const val BATTERY_DOCTOR = "battery_doctor"
+    const val HUB = "hub"
     const val RULE_EDITOR = "rule_editor?ruleId={ruleId}"
     fun ruleEditor(ruleId: Long = -1L) = "rule_editor?ruleId=$ruleId"
 }
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,8 +95,8 @@ class MainActivity : ComponentActivity() {
         val initialDeepLinkAi = intent?.data?.host == "ai"
 
         setContent {
-            val dashboardVm: DashboardViewModel = viewModel()
-            val aiVm: AiStudioViewModel = viewModel()
+            val dashboardVm: DashboardViewModel = hiltViewModel()
+            val aiVm: AiStudioViewModel = hiltViewModel()
             val prefs by dashboardVm.preferences.collectAsStateWithLifecycle()
 
             val strings = if (prefs.isArabic) ArabicStrings else EnglishStrings
@@ -133,10 +139,14 @@ private fun VpnFlowAppShell(
     val currentRoute = backStackEntry?.destination?.route ?: VpnFlowRoutes.HOME
 
     val rules by dashboardVm.rules.collectAsStateWithLifecycle()
+    val executionLogs by dashboardVm.executionLogs.collectAsStateWithLifecycle()
+    val notificationRules by dashboardVm.notificationRules.collectAsStateWithLifecycle()
     val prefs by dashboardVm.preferences.collectAsStateWithLifecycle()
     val engineStatus by dashboardVm.engineStatus.collectAsStateWithLifecycle()
     val installedApps by dashboardVm.installedApps.collectAsStateWithLifecycle()
     val deviceHealth by dashboardVm.deviceHealth.collectAsStateWithLifecycle()
+    val batteryTelemetry by dashboardVm.batteryTelemetry.collectAsStateWithLifecycle()
+    val homeVoiceState by dashboardVm.homeVoiceState.collectAsStateWithLifecycle()
 
     LaunchedEffect(openAiOnLaunch) {
         if (openAiOnLaunch) {
@@ -315,11 +325,14 @@ private fun VpnFlowAppShell(
                                 lastActionSummary = prefs.lastActionSummary,
                                 engineStatus = engineStatus,
                                 deviceHealth = deviceHealth,
+                                batteryTelemetry = batteryTelemetry,
+                                voiceState = homeVoiceState,
                                 resolveAppLabel = dashboardVm::resolveAppLabel,
                                 onToggleMaster = dashboardVm::toggleMasterAutomation,
                                 onToggleRule = dashboardVm::toggleRuleEnabled,
                                 onEditRule = { id -> navController.navigate(VpnFlowRoutes.ruleEditor(id)) },
                                 onDeleteRule = dashboardVm::deleteRule,
+                                onBulkDeleteRules = dashboardVm::deleteRulesByIds,
                                 onTestRule = { rule, state ->
                                     dashboardVm.testRuleExecution(rule, state) {
                                         Toast.makeText(
@@ -330,9 +343,51 @@ private fun VpnFlowAppShell(
                                         navController.navigate(VpnFlowRoutes.DOCTOR)
                                     }
                                 },
+                                onPinShortcut = { rule ->
+                                    dashboardVm.pinShortcut(rule, prefs.isArabic)
+                                },
                                 onCreateRule = { navController.navigate(VpnFlowRoutes.ruleEditor()) },
                                 onOpenAiCreator = { navController.navigate(VpnFlowRoutes.AI_STUDIO) },
-                                onOpenDoctor = { navController.navigate(VpnFlowRoutes.DOCTOR) }
+                                onOpenDoctor = { navController.navigate(VpnFlowRoutes.DOCTOR) },
+                                onOpenBatteryDoctor = { navController.navigate(VpnFlowRoutes.BATTERY_DOCTOR) },
+                                onOpenTemplatesAndLogs = { navController.navigate(VpnFlowRoutes.HUB) },
+                                onStartVoiceCommand = dashboardVm::startHomeVoiceCommand,
+                                onStopVoiceCommand = {
+                                    dashboardVm.stopAndExecuteHomeVoiceCommand(
+                                        isArabic = prefs.isArabic,
+                                        onAccessibilityNeeded = {
+                                            Toast.makeText(
+                                                context,
+                                                strings.voiceCommandAccessibilityNeeded,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            navController.navigate(VpnFlowRoutes.DOCTOR)
+                                        }
+                                    )
+                                },
+                                onCancelVoiceCommand = dashboardVm::cancelHomeVoiceCommand,
+                                onDismissVoiceState = dashboardVm::dismissHomeVoiceState
+                            )
+                        }
+
+                        composable(VpnFlowRoutes.HUB) {
+                            TemplatesAndLogsScreen(
+                                executionLogs = executionLogs,
+                                notificationRules = notificationRules,
+                                onInstallTemplate = { tpl ->
+                                    dashboardVm.installStarterTemplate(tpl, prefs.isArabic)
+                                },
+                                onImportJson = { raw, onDone ->
+                                    dashboardVm.importWorkflowJson(raw, onDone)
+                                },
+                                onSaveNotificationRule = dashboardVm::saveNotificationRule,
+                                onToggleNotificationRule = dashboardVm::toggleNotificationRule,
+                                onDeleteNotificationRule = dashboardVm::deleteNotificationRule,
+                                onClearLogs = dashboardVm::clearExecutionLogs,
+                                onFixPermission = { reason ->
+                                    dashboardVm.fixPermission(reason)
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -353,7 +408,19 @@ private fun VpnFlowAppShell(
                             PermissionsDoctorScreen(
                                 deviceHealth = deviceHealth,
                                 oemManager = dashboardVm.oemManager,
-                                onRefresh = dashboardVm::refreshDeviceHealth
+                                onRefresh = dashboardVm::refreshDeviceHealth,
+                                onOpenBatteryDoctor = { navController.navigate(VpnFlowRoutes.BATTERY_DOCTOR) }
+                            )
+                        }
+
+                        composable(VpnFlowRoutes.BATTERY_DOCTOR) {
+                            BatteryDoctorScreen(
+                                telemetry = batteryTelemetry,
+                                onRefresh = dashboardVm::refreshBatteryTelemetry,
+                                onExecuteAction = { action ->
+                                    dashboardVm.executeBatteryAction(action)
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 

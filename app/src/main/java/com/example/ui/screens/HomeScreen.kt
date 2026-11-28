@@ -3,12 +3,18 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,25 +38,41 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoMode
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.BubbleChart
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,11 +81,18 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -74,13 +103,19 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.automation.DeviceHealthStatus
 import com.example.automation.EngineStatusSnapshot
+import com.example.automation.SystemBatteryTelemetry
 import com.example.automation.VpnDesiredState
 import com.example.data.local.AutomationRule
+import com.example.data.local.TriggerType
+import com.example.data.local.VpnExecutionStrategy
+import com.example.data.share.WorkflowShareManager
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.StatusConnected
 import com.example.ui.theme.StatusInactive
 import com.example.ui.theme.StatusWarning
+import com.example.ui.viewmodel.HomeVoiceUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     rules: List<AutomationRule>,
@@ -88,21 +123,50 @@ fun HomeScreen(
     lastActionSummary: String,
     engineStatus: EngineStatusSnapshot,
     deviceHealth: DeviceHealthStatus,
+    batteryTelemetry: SystemBatteryTelemetry,
+    voiceState: HomeVoiceUiState,
     resolveAppLabel: (String) -> String,
     onToggleMaster: (Boolean) -> Unit,
     onToggleRule: (AutomationRule, Boolean) -> Unit,
     onEditRule: (Long) -> Unit,
     onDeleteRule: (AutomationRule) -> Unit,
+    onBulkDeleteRules: (Set<Long>) -> Unit,
     onTestRule: (AutomationRule, VpnDesiredState) -> Unit,
+    onPinShortcut: (AutomationRule) -> Unit,
     onCreateRule: () -> Unit,
     onOpenAiCreator: () -> Unit,
     onOpenDoctor: () -> Unit,
+    onOpenBatteryDoctor: () -> Unit,
+    onOpenTemplatesAndLogs: () -> Unit,
+    onStartVoiceCommand: () -> Unit,
+    onStopVoiceCommand: () -> Unit,
+    onCancelVoiceCommand: () -> Unit,
+    onDismissVoiceState: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val activeCount = rules.count { it.isEnabled }
     val needsDoctor = !deviceHealth.isAccessibilityEnabled || !deviceHealth.isIgnoringBatteryOptimization
+
+    var shareDialogRule by remember { mutableStateOf<AutomationRule?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(rules) {
+        val currentIds = rules.map { it.id }.toSet()
+        selectedRuleIds = selectedRuleIds.intersect(currentIds)
+        if (rules.isEmpty()) {
+            isSelectionMode = false
+            showBulkDeleteDialog = false
+        }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedRuleIds = emptySet()
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -184,19 +248,54 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Section Header + Quick AI CTA
+            // 3. Section Header + Quick CTAs (Templates/Logs, AI Builder, New Shortcut)
             item(key = "rules_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = strings.rulesSectionTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.rulesSectionTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenTemplatesAndLogs,
+                            modifier = Modifier.testTag("open_templates_logs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.templatesAndLogsButton, maxLines = 1)
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeVoiceCommandButton(
+                            voiceState = voiceState,
+                            onStartRecording = onStartVoiceCommand,
+                            onStopAndExecute = onStopVoiceCommand
+                        )
+                        OutlinedButton(
+                            onClick = onOpenBatteryDoctor,
+                            modifier = Modifier.testTag("open_battery_doctor_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BatterySaver,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("${strings.batteryDoctorButton} (${batteryTelemetry.reliabilityScore}%)")
+                        }
                         OutlinedButton(
                             onClick = onOpenAiCreator,
                             modifier = Modifier.testTag("quick_ai_rule_button")
@@ -221,6 +320,56 @@ fun HomeScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newRuleButton)
                         }
+                        if (rules.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    isSelectionMode = !isSelectionMode
+                                    if (!isSelectionMode) {
+                                        selectedRuleIds = emptySet()
+                                    }
+                                },
+                                modifier = Modifier.testTag("bulk_select_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isSelectionMode) strings.cancel else strings.bulkSelectButton)
+                            }
+                        }
+                    }
+
+                    HomeVoiceStatusCard(
+                        voiceState = voiceState,
+                        onStopAndExecute = onStopVoiceCommand,
+                        onCancelRecording = onCancelVoiceCommand,
+                        onRetry = onStartVoiceCommand,
+                        onDismiss = onDismissVoiceState
+                    )
+
+                    AnimatedVisibility(visible = isSelectionMode && rules.isNotEmpty()) {
+                        BulkSelectionActionBar(
+                            selectedCount = selectedRuleIds.size,
+                            totalCount = rules.size,
+                            onToggleSelectAll = {
+                                selectedRuleIds = if (selectedRuleIds.size == rules.size) {
+                                    emptySet()
+                                } else {
+                                    rules.map { it.id }.toSet()
+                                }
+                            },
+                            onExitSelection = {
+                                isSelectionMode = false
+                                selectedRuleIds = emptySet()
+                            },
+                            onDeleteSelected = {
+                                if (selectedRuleIds.isNotEmpty()) {
+                                    showBulkDeleteDialog = true
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -230,19 +379,36 @@ fun HomeScreen(
                 item(key = "empty_state") {
                     EmptyRulesHeroCard(
                         onCreateRule = onCreateRule,
-                        onOpenAiCreator = onOpenAiCreator
+                        onOpenAiCreator = onOpenAiCreator,
+                        onOpenTemplatesAndLogs = onOpenTemplatesAndLogs
                     )
                 }
             } else {
                 items(items = rules, key = { it.id }) { rule ->
+                    val isSelected = selectedRuleIds.contains(rule.id)
                     AutomationRuleCard(
                         rule = rule,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
                         resolveAppLabel = resolveAppLabel,
+                        onToggleSelection = {
+                            selectedRuleIds = if (isSelected) {
+                                selectedRuleIds - rule.id
+                            } else {
+                                selectedRuleIds + rule.id
+                            }
+                        },
+                        onEnterSelectionMode = {
+                            isSelectionMode = true
+                            selectedRuleIds = selectedRuleIds + rule.id
+                        },
                         onToggle = { enabled -> onToggleRule(rule, enabled) },
                         onEdit = { onEditRule(rule.id) },
                         onDelete = { onDeleteRule(rule) },
                         onTestConnect = { onTestRule(rule, VpnDesiredState.CONNECT) },
                         onTestDisconnect = { onTestRule(rule, VpnDesiredState.DISCONNECT) },
+                        onPinShortcut = { onPinShortcut(rule) },
+                        onShareWorkflow = { shareDialogRule = rule },
                         onCopyDeepLink = {
                             val deepLink =
                                 "vpnflow://rule?rule_name=${Uri.encode(rule.ruleName)}&action=toggle"
@@ -255,6 +421,27 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    shareDialogRule?.let { ruleToShare ->
+        ShareWorkflowDialog(
+            rule = ruleToShare,
+            onDismiss = { shareDialogRule = null }
+        )
+    }
+
+    if (showBulkDeleteDialog && selectedRuleIds.isNotEmpty()) {
+        BulkDeleteConfirmationDialog(
+            selectedCount = selectedRuleIds.size,
+            onConfirmDelete = {
+                val toDelete = selectedRuleIds
+                showBulkDeleteDialog = false
+                isSelectionMode = false
+                selectedRuleIds = emptySet()
+                onBulkDeleteRules(toDelete)
+            },
+            onDismiss = { showBulkDeleteDialog = false }
+        )
     }
 }
 
@@ -425,7 +612,8 @@ private fun StatusPill(
 @Composable
 private fun EmptyRulesHeroCard(
     onCreateRule: () -> Unit,
-    onOpenAiCreator: () -> Unit
+    onOpenAiCreator: () -> Unit,
+    onOpenTemplatesAndLogs: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     Card(
@@ -482,36 +670,83 @@ private fun EmptyRulesHeroCard(
                         Text(strings.newRuleButton, maxLines = 1)
                     }
                 }
+                FilledTonalButton(
+                    onClick = onOpenTemplatesAndLogs,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_templates_button")
+                ) {
+                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.templatesGalleryTitle, maxLines = 1)
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AutomationRuleCard(
     rule: AutomationRule,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     resolveAppLabel: (String) -> String,
+    onToggleSelection: () -> Unit,
+    onEnterSelectionMode: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTestConnect: () -> Unit,
     onTestDisconnect: () -> Unit,
+    onPinShortcut: () -> Unit,
+    onShareWorkflow: () -> Unit,
     onCopyDeepLink: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val borderColor = if (rule.isEnabled) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    val triggerType = TriggerType.fromKey(rule.triggerType)
+    val hasAutoRestoreSettings = rule.autoRestoreState && (
+        rule.targetBrightnessPercent != null ||
+            rule.enableDndOnOpen ||
+            rule.targetMediaVolumePercent != null ||
+            rule.toggleFlashlightOnOpen
+        )
+    val borderColor = when {
+        isSelectionMode && isSelected -> MaterialTheme.colorScheme.primary
+        rule.isEnabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    }
+    val containerColor = if (isSelectionMode && isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        MaterialTheme.colorScheme.surfaceContainer
     }
 
     Card(
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, borderColor, MaterialTheme.shapes.medium)
+            .border(
+                width = if (isSelectionMode && isSelected) 2.dp else 1.dp,
+                color = borderColor,
+                shape = MaterialTheme.shapes.medium
+            )
+            .clip(MaterialTheme.shapes.medium)
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        onToggleSelection()
+                    }
+                },
+                onLongClick = {
+                    if (!isSelectionMode) {
+                        onEnterSelectionMode()
+                    } else {
+                        onToggleSelection()
+                    }
+                }
+            )
             .testTag("rule_card_${rule.id}")
     ) {
         Column(
@@ -535,57 +770,134 @@ private fun AutomationRuleCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VpnKey,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = rule.vpnAppLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = rule.targetAppPackages.joinToString(", ") { resolveAppLabel(it) },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (rule.vpnAppPackage.isNotBlank()) {
+                            Icon(
+                                imageVector = Icons.Default.VpnKey,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = rule.vpnAppLabel.ifBlank { resolveAppLabel(rule.vpnAppPackage) },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AutoMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (rule.targetAppPackages.isNotEmpty()) {
+                            if (rule.vpnAppPackage.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = rule.targetAppPackages.joinToString(", ") { resolveAppLabel(it) },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                Switch(
-                    checked = rule.isEnabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.testTag("rule_switch_${rule.id}")
-                )
+                if (isSelectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelection() },
+                        modifier = Modifier.testTag("rule_select_checkbox_${rule.id}")
+                    )
+                } else {
+                    Switch(
+                        checked = rule.isEnabled,
+                        onCheckedChange = onToggle,
+                        modifier = Modifier.testTag("rule_switch_${rule.id}")
+                    )
+                }
             }
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (rule.connectOnOpen) {
+                when (triggerType) {
+                    TriggerType.WIFI_CONNECTED -> {
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(strings.triggerWifiConnected, style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    TriggerType.SCHEDULED_TIME -> {
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    "%02d:%02d".format(rule.scheduledHour, rule.scheduledMinute),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    TriggerType.MANUAL_SHORTCUT -> {
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(strings.triggerManualShortcut, style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = { Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    TriggerType.APP_OPEN_CLOSE -> Unit
+                }
+                if (rule.connectOnOpen && rule.vpnAppPackage.isNotBlank()) {
                     AssistChip(
                         onClick = {},
-                        label = { Text(strings.connectOnOpen, style = MaterialTheme.typography.labelMedium) },
+                        label = { Text(strings.connectOnOpen, style = MaterialTheme.typography.labelSmall) },
                         leadingIcon = {
                             Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     )
                 }
-                if (rule.disconnectOnClose) {
+                if (rule.disconnectOnClose && rule.vpnAppPackage.isNotBlank()) {
                     AssistChip(
                         onClick = {},
-                        label = { Text(strings.delayLabel(rule.delayMs), style = MaterialTheme.typography.labelMedium) }
+                        label = { Text(strings.delayLabel(rule.delayMs), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+                if (rule.strategy == VpnExecutionStrategy.GEMINI_VISION_CLICK && rule.vpnAppPackage.isNotBlank()) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text("Gemini Vision", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(Icons.Default.RemoveRedEye, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    )
+                }
+                if (hasAutoRestoreSettings) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(if (strings.isArabic) "وضع عكسي" else "Auto-Restore", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(Icons.Default.AutoMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    )
+                }
+                if (rule.showFloatingBubble) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(if (strings.isArabic) "زر عائم" else "Bubble", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(Icons.Default.BubbleChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                     )
                 }
                 if (rule.recordedTapX != null && rule.recordedTapY != null) {
@@ -599,65 +911,317 @@ private fun AutomationRuleCard(
                 }
             }
 
-            // Action Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = onTestConnect,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("test_connect_${rule.id}")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.testConnect, style = MaterialTheme.typography.labelMedium)
+            // Action Controls (hidden while selecting multiple rules)
+            AnimatedVisibility(visible = !isSelectionMode) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = onTestConnect,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("test_connect_${rule.id}")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.testConnect, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onTestDisconnect,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("test_disconnect_${rule.id}")
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.testDisconnect, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onTestDisconnect,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("test_disconnect_${rule.id}")
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.testDisconnect, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                Row {
-                    IconButton(
-                        onClick = onCopyDeepLink,
-                        modifier = Modifier.testTag("copy_deeplink_${rule.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Link,
-                            contentDescription = strings.copyDeepLink,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_rule_${rule.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = strings.edit,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_rule_${rule.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = strings.delete,
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    Row {
+                        IconButton(
+                            onClick = onPinShortcut,
+                            modifier = Modifier.testTag("pin_shortcut_${rule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = strings.pinShortcut,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onShareWorkflow,
+                            modifier = Modifier.testTag("share_workflow_${rule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCode2,
+                                contentDescription = strings.shareWorkflow,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        IconButton(
+                            onClick = onCopyDeepLink,
+                            modifier = Modifier.testTag("copy_deeplink_${rule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = strings.copyDeepLink,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_rule_${rule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = strings.edit,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_rule_${rule.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = strings.delete,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BulkSelectionActionBar(
+    selectedCount: Int,
+    totalCount: Int,
+    onToggleSelectAll: () -> Unit,
+    onExitSelection: () -> Unit,
+    onDeleteSelected: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val allSelected = totalCount > 0 && selectedCount == totalCount
+
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bulk_selection_bar")
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onExitSelection,
+                    modifier = Modifier.testTag("bulk_exit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = strings.cancel,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                Text(
+                    text = strings.bulkSelectedCount(selectedCount),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onToggleSelectAll,
+                    modifier = Modifier.testTag("bulk_select_all_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SelectAll,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (allSelected) strings.bulkClearSelection else strings.bulkSelectAll)
+                }
+                Button(
+                    onClick = onDeleteSelected,
+                    enabled = selectedCount > 0,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("bulk_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.bulkDeleteSelected)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BulkDeleteConfirmationDialog(
+    selectedCount: Int,
+    onConfirmDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("bulk_delete_confirm_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text(strings.bulkDeleteDialogTitle) },
+        text = { Text(strings.bulkDeleteDialogMessage(selectedCount)) },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("bulk_delete_confirm_button")
+            ) {
+                Text(strings.bulkDeleteConfirmButton)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("bulk_delete_cancel_button")
+            ) {
+                Text(strings.cancel)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ShareWorkflowDialog(
+    rule: AutomationRule,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val prettyJson = remember(rule) { WorkflowShareManager.exportRuleToJson(rule) }
+    val compactJson = remember(rule) { WorkflowShareManager.exportRuleCompactJson(rule) }
+    val qrBitmap = remember(compactJson) { WorkflowShareManager.generateQrCodeBitmap(compactJson, 480) }
+
+    val saveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(prettyJson.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.shareQrDialogTitle) },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = rule.ruleName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                if (qrBitmap != null) {
+                    Surface(
+                        color = Color.White,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.padding(4.dp)
+                    ) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = strings.shareQrDialogTitle,
+                            modifier = Modifier
+                                .size(210.dp)
+                                .padding(10.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("VpnFlow JSON", prettyJson))
+                            Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("JSON", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, rule.ruleName)
+                                putExtra(Intent.EXTRA_TEXT, prettyJson)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, rule.ruleName))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.shareAsTextButton.split(" ").first(), maxLines = 1)
+                    }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val safeName = rule.ruleName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "workflow" }
+                        saveFileLauncher.launch("${safeName}.json")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.exportJsonFileButton)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.back)
+            }
+        }
+    )
 }

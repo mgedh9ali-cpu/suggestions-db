@@ -7,13 +7,19 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 @Database(
-    entities = [AutomationRule::class],
-    version = 1,
+    entities = [
+        AutomationRule::class,
+        ExecutionLogEntity::class,
+        NotificationRuleEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun automationRuleDao(): AutomationRuleDao
+    abstract fun executionLogDao(): ExecutionLogDao
+    abstract fun notificationRuleDao(): NotificationRuleDao
 
     companion object {
         @Volatile

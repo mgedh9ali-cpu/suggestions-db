@@ -4,20 +4,33 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.ai.AiAutomationRepository
 import com.example.data.local.AutomationRule
+import com.example.data.local.ExecutionStatus
+import com.example.data.local.FailedReasonCode
 import com.example.data.local.VpnExecutionStrategy
+import com.example.data.repository.ExecutionLogRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 enum class VpnDesiredState {
     CONNECT,
     DISCONNECT
 }
 
-class VpnAutomationExecutor {
+class VpnAutomationExecutor(
+    private val aiRepository: AiAutomationRepository = AiAutomationRepository()
+) {
     companion object {
         private const val TAG = "VpnAutomationExecutor"
 
@@ -33,17 +46,51 @@ class VpnAutomationExecutor {
             "connect", "power", "toggle", "switch", "btn_connect", "connect_button",
             "status_button", "vpn_button", "fab"
         )
+
+        fun isVpnTransportActive(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+
+        fun matchesKeywordsSafely(
+            text: String,
+            desc: String,
+            viewId: String,
+            keywords: List<String>,
+            excludedKeywords: List<String>
+        ): Boolean {
+            val t = text.lowercase().trim()
+            val d = desc.lowercase().trim()
+            val v = viewId.lowercase()
+            val isExcluded = excludedKeywords.any { ex ->
+                val e = ex.lowercase()
+                t.contains(e) || d.contains(e) || v.contains(e)
+            }
+            if (isExcluded) return false
+            return keywords.any { kw ->
+                val k = kw.lowercase()
+                t == k || d == k || t.contains(k) || d.contains(k) || v.contains(k)
+            }
+        }
     }
 
     suspend fun execute(
         service: AccessibilityService,
         rule: AutomationRule,
         desiredState: VpnDesiredState,
-        returnToPackage: String?
+        returnToPackage: String?,
+        logRepository: ExecutionLogRepository? = null
     ): Boolean {
+        if (rule.vpnAppPackage.isBlank()) return false
         AutomationRuntimeState.setExecutingVpnAction(true)
         return try {
             val result = when (rule.strategy) {
+                VpnExecutionStrategy.GEMINI_VISION_CLICK -> {
+                    executeGeminiVisionClick(service, rule, desiredState, logRepository)
+                }
                 VpnExecutionStrategy.DIRECT_INTENT -> {
                     val sent = tryDirectIntent(service, rule, desiredState)
                     if (!sent) {
@@ -69,14 +116,138 @@ class VpnAutomationExecutor {
             AutomationRuntimeState.recordEvent(
                 "${rule.ruleName}: $actionLabel ${rule.vpnAppLabel} (${if (result) "OK" else "Pending"})"
             )
+            logRepository?.log(
+                workflowName = rule.ruleName,
+                actionType = "$actionLabel ${rule.vpnAppLabel} (${rule.strategy.name})",
+                status = if (result) ExecutionStatus.SUCCESS else ExecutionStatus.FAILED,
+                detailMessage = if (result) "Executed successfully." else "Could not locate VPN toggle button on screen.",
+                failedReasonCode = if (result) FailedReasonCode.NONE else FailedReasonCode.VPN_BUTTON_NOT_FOUND
+            )
             result
         } catch (e: Exception) {
             Log.e(TAG, "Execution error for ${rule.ruleName}", e)
+            logRepository?.log(
+                workflowName = rule.ruleName,
+                actionType = "VPN Execution",
+                status = ExecutionStatus.FAILED,
+                detailMessage = e.localizedMessage ?: "Execution error",
+                failedReasonCode = FailedReasonCode.VPN_BUTTON_NOT_FOUND
+            )
             false
         } finally {
             delay(650L)
             AutomationRuntimeState.setExecutingVpnAction(false)
         }
+    }
+
+    suspend fun executeVisionTapOnCurrentScreen(
+        service: AccessibilityService,
+        targetDescription: String,
+        logRepository: ExecutionLogRepository? = null
+    ): Boolean {
+        val screenshot = captureScreenBitmap(service) ?: return false
+        return try {
+            val target = aiRepository.findButtonViaVision(screenshot, targetDescription)
+            if (target.found) {
+                val tapped = dispatchNormalizedTap(service, target.normalizedX, target.normalizedY)
+                logRepository?.log(
+                    workflowName = "Gemini Vision Tap",
+                    actionType = "Smart Vision (${target.buttonLabel})",
+                    status = if (tapped) ExecutionStatus.SUCCESS else ExecutionStatus.FAILED,
+                    detailMessage = "Located '${target.buttonLabel}' at (${(target.normalizedX * 100).toInt()}%, ${(target.normalizedY * 100).toInt()}%)"
+                )
+                tapped
+            } else {
+                logRepository?.log(
+                    workflowName = "Gemini Vision Tap",
+                    actionType = "Smart Vision",
+                    status = ExecutionStatus.FAILED,
+                    detailMessage = "Gemini Vision could not find '$targetDescription' on screen.",
+                    failedReasonCode = FailedReasonCode.VPN_BUTTON_NOT_FOUND
+                )
+                false
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini Vision tap failed", e)
+            false
+        } finally {
+            screenshot.recycle()
+        }
+    }
+
+    private suspend fun executeGeminiVisionClick(
+        service: AccessibilityService,
+        rule: AutomationRule,
+        desiredState: VpnDesiredState,
+        logRepository: ExecutionLogRepository?
+    ): Boolean {
+        val launchIntent = service.packageManager.getLaunchIntentForPackage(rule.vpnAppPackage)
+            ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        )
+        service.startActivity(launchIntent)
+        delay(1000L)
+
+        val desiredDesc = if (desiredState == VpnDesiredState.CONNECT) {
+            "Connect VPN / Power On"
+        } else {
+            "Disconnect VPN / Power Off"
+        }
+
+        val visionSuccess = executeVisionTapOnCurrentScreen(service, desiredDesc, logRepository)
+        if (visionSuccess) return true
+
+        // Graceful fallback to standard node tree search or calibrated coordinates
+        return executeSmartUiClick(service, rule, desiredState)
+    }
+
+    private suspend fun captureScreenBitmap(service: AccessibilityService): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            service.takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                service.mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        val buffer = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, colorSpace)
+                        buffer.close()
+                        if (hwBitmap == null) {
+                            if (cont.isActive) cont.resume(null)
+                            return
+                        }
+                        val swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        hwBitmap.recycle()
+                        // Scale down to <= 960px max dimension to keep Gemini Vision payload fast and light
+                        val scaled = scaleBitmapDown(swBitmap, 960)
+                        if (scaled !== swBitmap) swBitmap.recycle()
+                        if (cont.isActive) cont.resume(scaled)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        Log.w(TAG, "takeScreenshot failed with code $errorCode")
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            )
+        }
+    }
+
+    private fun scaleBitmapDown(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= maxDim && h <= maxDim) return bitmap
+        val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (w * ratio).toInt().coerceAtLeast(1),
+            (h * ratio).toInt().coerceAtLeast(1),
+            true
+        )
     }
 
     private fun tryDirectIntent(
@@ -137,7 +308,6 @@ class VpnAutomationExecutor {
         )
         service.startActivity(launchIntent)
 
-        // Wait for VPN app window to settle
         var windowReady = false
         for (attempt in 0 until 8) {
             delay(320L)
@@ -151,6 +321,14 @@ class VpnAutomationExecutor {
             delay(400L)
         }
 
+        val vpnAlreadyUp = isVpnTransportActive(service)
+        if (desiredState == VpnDesiredState.CONNECT && vpnAlreadyUp) {
+            return true
+        }
+        if (desiredState == VpnDesiredState.DISCONNECT && !vpnAlreadyUp) {
+            return true
+        }
+
         val root = service.rootInActiveWindow
         if (root != null) {
             val targetKeywords = if (desiredState == VpnDesiredState.CONNECT) {
@@ -158,21 +336,19 @@ class VpnAutomationExecutor {
             } else {
                 DISCONNECT_KEYWORDS
             }
-
-            // If opposite state button is already visible, avoid accidental toggle
             val oppositeKeywords = if (desiredState == VpnDesiredState.CONNECT) {
                 DISCONNECT_KEYWORDS
             } else {
                 CONNECT_KEYWORDS
             }
 
-            val alreadyInDesiredState = findNodeByKeywords(root, oppositeKeywords) != null &&
-                findNodeByKeywords(root, targetKeywords) == null
+            val alreadyInDesiredState = findNodeByKeywords(root, oppositeKeywords, emptyList()) != null &&
+                findNodeByKeywords(root, targetKeywords, oppositeKeywords) == null
             if (alreadyInDesiredState) {
                 return true
             }
 
-            val targetNode = findNodeByKeywords(root, targetKeywords)
+            val targetNode = findNodeByKeywords(root, targetKeywords, oppositeKeywords)
                 ?: findLikelyPowerButtonNode(root)
 
             if (targetNode != null && performClickableAction(service, targetNode)) {
@@ -180,7 +356,6 @@ class VpnAutomationExecutor {
             }
         }
 
-        // Fallback: use user-calibrated tap coordinates (normalized 0f..1f)
         val tapX = rule.recordedTapX
         val tapY = rule.recordedTapY
         if (tapX != null && tapY != null) {
@@ -217,23 +392,21 @@ class VpnAutomationExecutor {
 
     private fun findNodeByKeywords(
         node: AccessibilityNodeInfo,
-        keywords: List<String>
+        keywords: List<String>,
+        excludedKeywords: List<String> = emptyList()
     ): AccessibilityNodeInfo? {
-        val text = node.text?.toString()?.lowercase()?.trim().orEmpty()
-        val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
-        val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        val viewId = node.viewIdResourceName.orEmpty()
 
-        val matches = keywords.any { kw ->
-            val k = kw.lowercase()
-            text == k || desc == k || text.contains(k) || desc.contains(k) || viewId.contains(k)
-        }
+        val matches = matchesKeywordsSafely(text, desc, viewId, keywords, excludedKeywords)
         if (matches && (node.isClickable || findClickableAncestor(node) != null)) {
             return node
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findNodeByKeywords(child, keywords)
+            val found = findNodeByKeywords(child, keywords, excludedKeywords)
             if (found != null) return found
         }
         return null

@@ -24,7 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
@@ -65,6 +70,7 @@ fun PermissionsDoctorScreen(
     deviceHealth: DeviceHealthStatus,
     oemManager: OemCompatibilityManager,
     onRefresh: () -> Unit,
+    onOpenBatteryDoctor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -161,6 +167,20 @@ fun PermissionsDoctorScreen(
                                     )
                                 }
                             }
+                            FilledTonalButton(
+                                onClick = onOpenBatteryDoctor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("doctor_open_battery_doctor_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BatterySaver,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.batteryDoctorTitle)
+                            }
                         }
                     }
                 }
@@ -209,7 +229,59 @@ fun PermissionsDoctorScreen(
                 )
             }
 
-            // 4. OEM Autostart & Background Lock
+            // 4. Display Over Other Apps (Floating Bubble)
+            item(key = "check_overlay") {
+                HealthCheckCard(
+                    icon = Icons.Default.BubbleChart,
+                    title = strings.checkOverlayTitle,
+                    description = strings.checkOverlayDesc,
+                    isHealthy = deviceHealth.isOverlayGranted,
+                    actionLabel = strings.openSettings,
+                    testTag = "doctor_overlay_btn",
+                    onAction = { oemManager.openOverlaySettings() }
+                )
+            }
+
+            // 5. Notification Listener (OTP & Smart Auto-Reply)
+            item(key = "check_notification_listener") {
+                HealthCheckCard(
+                    icon = Icons.Default.MarkEmailRead,
+                    title = strings.checkNotificationListenerTitle,
+                    description = strings.checkNotificationListenerDesc,
+                    isHealthy = deviceHealth.isNotificationListenerEnabled,
+                    actionLabel = strings.openSettings,
+                    testTag = "doctor_notif_listener_btn",
+                    onAction = { oemManager.openNotificationListenerSettings() }
+                )
+            }
+
+            // 6. Modify System Settings (Auto-Restore Brightness)
+            item(key = "check_write_settings") {
+                HealthCheckCard(
+                    icon = Icons.Default.BrightnessHigh,
+                    title = strings.checkWriteSettingsTitle,
+                    description = strings.checkWriteSettingsDesc,
+                    isHealthy = deviceHealth.isWriteSettingsGranted,
+                    actionLabel = strings.openSettings,
+                    testTag = "doctor_write_settings_btn",
+                    onAction = { oemManager.openWriteSettings() }
+                )
+            }
+
+            // 7. Do Not Disturb Access
+            item(key = "check_dnd_policy") {
+                HealthCheckCard(
+                    icon = Icons.Default.DoNotDisturbOn,
+                    title = strings.checkDndPolicyTitle,
+                    description = strings.checkDndPolicyDesc,
+                    isHealthy = deviceHealth.isDndPolicyGranted,
+                    actionLabel = strings.openSettings,
+                    testTag = "doctor_dnd_policy_btn",
+                    onAction = { oemManager.openDndPolicySettings() }
+                )
+            }
+
+            // 8. OEM Autostart & Background Lock
             item(key = "check_oem") {
                 val steps = oemManager.getOemInstructions(deviceHealth.oemFamily, strings.isArabic)
                 Card(

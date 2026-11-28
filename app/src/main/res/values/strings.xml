@@ -9,4 +9,5 @@
     <string name="fgs_channel_name">VpnFlow Automation Service</string>
     <string name="fgs_channel_desc">Keeps VPN automation rules active in the background</string>
     <string name="fgs_notification_title">VpnFlow Guard Active</string>
+    <string name="notification_listener_label">VpnFlow Notification Trigger</string>
 </resources>

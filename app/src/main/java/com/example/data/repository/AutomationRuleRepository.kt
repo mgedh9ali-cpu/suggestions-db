@@ -27,6 +27,12 @@ class AutomationRuleRepository(private val dao: AutomationRuleDao) {
 
     suspend fun deleteRule(rule: AutomationRule) = dao.deleteRule(rule)
 
+    suspend fun deleteRulesByIds(ids: List<Long>) {
+        if (ids.isNotEmpty()) {
+            dao.deleteRulesByIds(ids)
+        }
+    }
+
     suspend fun setRuleEnabled(id: Long, enabled: Boolean) = dao.setRuleEnabled(id, enabled)
 
     suspend fun setAllRulesEnabled(enabled: Boolean) = dao.setAllRulesEnabled(enabled)

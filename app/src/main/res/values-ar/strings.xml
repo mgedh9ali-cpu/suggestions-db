@@ -9,4 +9,5 @@
     <string name="fgs_channel_name">خدمة أتمتة VpnFlow</string>
     <string name="fgs_channel_desc">تبقي قواعد أتمتة الـ VPN نشطة في الخلفية</string>
     <string name="fgs_notification_title">حماية VpnFlow نشطة</string>
+    <string name="notification_listener_label">مُشغّل إشعارات VpnFlow</string>
 </resources>

@@ -8,6 +8,7 @@ import com.example.MainActivity
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AutomationRuleRepository
+import com.example.data.repository.ExecutionLogRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,23 +76,40 @@ class CommandReceiverActivity : Activity() {
                             repo.setRuleEnabled(matched.id, false)
                             "Disabled rule: ${matched.ruleName}"
                         }
-                        "connect" -> {
+                        "connect", "run" -> {
                             repo.setRuleEnabled(matched.id, true)
-                            val service = AppMonitorAccessibilityService.ServiceRef.current
-                            if (service != null) {
-                                service.triggerManualExecution(matched, VpnDesiredState.CONNECT)
-                                "Triggered VPN connect for ${matched.ruleName}"
+                            val logRepo = ExecutionLogRepository(db.executionLogDao())
+                            val snapshotMgr = StateSnapshotManager(applicationContext, logRepo)
+                            snapshotMgr.applyAndSnapshotForRule(matched)
+                            if (matched.toggleFlashlightOnOpen) {
+                                FlashlightHelper.setFlashlight(applicationContext, !FlashlightHelper.isTorchOn())
+                            }
+                            if (matched.vpnAppPackage.isNotBlank()) {
+                                val service = AppMonitorAccessibilityService.ServiceRef.current
+                                if (service != null) {
+                                    service.triggerManualExecution(matched, VpnDesiredState.CONNECT)
+                                    "Triggered ${matched.ruleName}"
+                                } else {
+                                    "Enable Accessibility Service to auto-connect ${matched.ruleName}"
+                                }
                             } else {
-                                "Enable Accessibility Service to auto-connect ${matched.ruleName}"
+                                "Executed shortcut: ${matched.ruleName}"
                             }
                         }
                         "disconnect" -> {
-                            val service = AppMonitorAccessibilityService.ServiceRef.current
-                            if (service != null) {
-                                service.triggerManualExecution(matched, VpnDesiredState.DISCONNECT)
-                                "Triggered VPN disconnect for ${matched.ruleName}"
+                            if (matched.toggleFlashlightOnOpen && FlashlightHelper.isTorchOn()) {
+                                FlashlightHelper.setFlashlight(applicationContext, false)
+                            }
+                            if (matched.vpnAppPackage.isNotBlank()) {
+                                val service = AppMonitorAccessibilityService.ServiceRef.current
+                                if (service != null) {
+                                    service.triggerManualExecution(matched, VpnDesiredState.DISCONNECT)
+                                    "Triggered VPN disconnect for ${matched.ruleName}"
+                                } else {
+                                    "Enable Accessibility Service to auto-disconnect ${matched.ruleName}"
+                                }
                             } else {
-                                "Enable Accessibility Service to auto-disconnect ${matched.ruleName}"
+                                "Stopped shortcut: ${matched.ruleName}"
                             }
                         }
                         else -> {
