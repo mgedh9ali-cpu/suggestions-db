@@ -1,0 +1,119 @@
+package com.example.automation
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import com.example.MainActivity
+import com.example.data.local.AppDatabase
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.AutomationRuleRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Handles Gemini App Actions and Deep Links:
+ * vpnflow://rule?rule_name=<name>&action=enable|disable|toggle|connect|disconnect
+ */
+class CommandReceiverActivity : Activity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val data = intent?.data
+        val ruleName = data?.getQueryParameter("rule_name")
+            ?: intent?.getStringExtra("rule_name")
+            ?: ""
+        val action = (data?.getQueryParameter("action")
+            ?: intent?.getStringExtra("action")
+            ?: "toggle").lowercase()
+
+        scope.launch {
+            val db = AppDatabase.getInstance(applicationContext)
+            val repo = AutomationRuleRepository(db.automationRuleDao())
+            val prefs = UserPreferencesRepository(applicationContext)
+
+            val message: String = if (ruleName.equals("all", ignoreCase = true) || ruleName.isBlank()) {
+                val all = repo.getAllRulesSync()
+                when (action) {
+                    "enable" -> {
+                        repo.setAllRulesEnabled(true)
+                        prefs.setMasterEnabled(true)
+                        "Enabled all ${all.size} automation rules"
+                    }
+                    "disable" -> {
+                        repo.setAllRulesEnabled(false)
+                        "Disabled all automation rules"
+                    }
+                    else -> {
+                        val currentMaster = prefs.isMasterEnabledSync()
+                        prefs.setMasterEnabled(!currentMaster)
+                        if (!currentMaster) "Automation Engine Enabled" else "Automation Engine Paused"
+                    }
+                }
+            } else {
+                val matched = repo.getRuleByNameIgnoreCase(ruleName.trim())
+                    ?: repo.getAllRulesSync().firstOrNull {
+                        it.ruleName.contains(ruleName.trim(), ignoreCase = true)
+                    }
+
+                if (matched == null) {
+                    "Rule '$ruleName' not found"
+                } else {
+                    when (action) {
+                        "enable" -> {
+                            repo.setRuleEnabled(matched.id, true)
+                            prefs.setMasterEnabled(true)
+                            "Enabled rule: ${matched.ruleName}"
+                        }
+                        "disable" -> {
+                            repo.setRuleEnabled(matched.id, false)
+                            "Disabled rule: ${matched.ruleName}"
+                        }
+                        "connect" -> {
+                            repo.setRuleEnabled(matched.id, true)
+                            val service = AppMonitorAccessibilityService.ServiceRef.current
+                            if (service != null) {
+                                service.triggerManualExecution(matched, VpnDesiredState.CONNECT)
+                                "Triggered VPN connect for ${matched.ruleName}"
+                            } else {
+                                "Enable Accessibility Service to auto-connect ${matched.ruleName}"
+                            }
+                        }
+                        "disconnect" -> {
+                            val service = AppMonitorAccessibilityService.ServiceRef.current
+                            if (service != null) {
+                                service.triggerManualExecution(matched, VpnDesiredState.DISCONNECT)
+                                "Triggered VPN disconnect for ${matched.ruleName}"
+                            } else {
+                                "Enable Accessibility Service to auto-disconnect ${matched.ruleName}"
+                            }
+                        }
+                        else -> {
+                            val newState = !matched.isEnabled
+                            repo.setRuleEnabled(matched.id, newState)
+                            if (newState) "Enabled rule: ${matched.ruleName}"
+                            else "Disabled rule: ${matched.ruleName}"
+                        }
+                    }
+                }
+            }
+
+            prefs.setLastActionSummary(message)
+            AutomationRuntimeState.recordEvent(message)
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+                if (intent?.getBooleanExtra("open_ui", false) == true) {
+                    startActivity(Intent(this@CommandReceiverActivity, MainActivity::class.java))
+                }
+                finish()
+            }
+        }
+    }
+}
