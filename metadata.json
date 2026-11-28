@@ -1,0 +1,6 @@
+{
+  "name": "VpnFlow",
+  "description": "Smart Android app automation and VPN auto-toggle with OEM battery compatibility doctor, Arabic RTL & English support, and Gemini AI voice & automation assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
