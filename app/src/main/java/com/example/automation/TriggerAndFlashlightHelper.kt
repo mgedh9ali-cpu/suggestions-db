@@ -1,6 +1,9 @@
 package com.example.automation
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.ConnectivityManager
@@ -8,14 +11,10 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
-import com.example.data.local.AppDatabase
-import com.example.data.local.ExecutionStatus
+import androidx.core.content.ContextCompat
+import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
-import com.example.data.preferences.UserPreferencesRepository
-import com.example.data.repository.AutomationRuleRepository
-import com.example.data.repository.ExecutionLogRepository
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -45,97 +44,113 @@ object FlashlightHelper {
 
 class TriggerMonitorHelper(
     private val context: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val runner: RoutineRunner
 ) {
-    private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
+    private val wifiNetworks = mutableSetOf<Network>()
+    private var powerReceiver: BroadcastReceiver? = null
     private var scheduleJob: Job? = null
-    private var lastTriggeredMinuteKey: String = ""
+    private var rules = emptyList<AutomationRule>()
+    private val lastRunMinute = mutableMapOf<Long, String>()
 
-    fun start() {
-        registerWifiMonitor()
-        startTimeScheduleLoop()
-    }
-
-    fun stop() {
-        networkCallback?.let { runCatching { cm?.unregisterNetworkCallback(it) } }
-        networkCallback = null
-        scheduleJob?.cancel()
-        scheduleJob = null
+    fun updateRules(activeRules: List<AutomationRule>) {
+        rules = activeRules
+        val scheduledIds = rules.filter { it.triggerType == TriggerType.SCHEDULED_TIME.key }.map { it.id }.toSet()
+        lastRunMinute.keys.retainAll(scheduledIds)
+        if (rules.any { it.triggerType == TriggerType.WIFI_CONNECTED.key }) {
+            if (wifiCallback == null) registerWifiMonitor()
+        } else {
+            wifiCallback?.let { connectivity?.unregisterNetworkCallback(it) }
+            wifiCallback = null
+            wifiNetworks.clear()
+        }
+        if (rules.any { it.triggerType == TriggerType.POWER_CONNECTED.key }) {
+            if (powerReceiver == null) registerPowerMonitor()
+        } else {
+            powerReceiver?.let(context::unregisterReceiver)
+            powerReceiver = null
+        }
+        if (rules.any { it.triggerType == TriggerType.SCHEDULED_TIME.key }) {
+            if (scheduleJob == null) startTimeScheduleLoop()
+        } else {
+            scheduleJob?.cancel()
+            scheduleJob = null
+        }
     }
 
     private fun registerWifiMonitor() {
-        val manager = cm ?: return
+        val manager = connectivity ?: return
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
-        val cb = object : ConnectivityManager.NetworkCallback() {
+        class WifiMonitor : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                scope.launch(Dispatchers.IO) {
-                    val prefs = UserPreferencesRepository(context)
-                    if (!prefs.isMasterEnabledSync()) return@launch
-                    val db = AppDatabase.getInstance(context)
-                    val rules = AutomationRuleRepository(db.automationRuleDao()).getEnabledRulesSync()
-                    val logRepo = ExecutionLogRepository(db.executionLogDao())
-                    rules.filter { it.triggerType == TriggerType.WIFI_CONNECTED.key }.forEach { rule ->
-                        val service = AppMonitorAccessibilityService.ServiceRef.current
-                        if (service != null && rule.vpnAppPackage.isNotBlank()) {
-                            service.triggerManualExecution(rule, VpnDesiredState.CONNECT)
-                        }
-                        logRepo.log(
-                            workflowName = rule.ruleName,
-                            actionType = "Wi-Fi Connected Trigger",
-                            status = ExecutionStatus.SUCCESS,
-                            detailMessage = "Wi-Fi connected; triggered workflow '${rule.ruleName}'."
-                        )
+                scope.launch {
+                    if (wifiCallback !== this@WifiMonitor) return@launch
+                    if (wifiNetworks.add(network) && wifiNetworks.size == 1) {
+                        runMatching(TriggerType.WIFI_CONNECTED, "Wi-Fi Connected")
                     }
                 }
             }
+
+            override fun onLost(network: Network) {
+                scope.launch {
+                    if (wifiCallback === this@WifiMonitor) wifiNetworks.remove(network)
+                }
+            }
         }
-        networkCallback = cb
-        runCatching { manager.registerNetworkCallback(request, cb) }
+        val callback = WifiMonitor()
+        runCatching { manager.registerNetworkCallback(request, callback) }
+            .onSuccess { wifiCallback = callback }
+            .onFailure { Log.w("TriggerMonitor", "Wi-Fi monitoring unavailable", it) }
+    }
+
+    private fun registerPowerMonitor() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_POWER_CONNECTED) {
+                    scope.launch { runMatching(TriggerType.POWER_CONNECTED, "Charger Connected") }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(Intent.ACTION_POWER_CONNECTED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        powerReceiver = receiver
+    }
+
+    private suspend fun runMatching(trigger: TriggerType, source: String) {
+        for (rule in rules.filter { it.triggerType == trigger.key }) {
+            if (rule !in rules) continue
+            runner.run(rule, VpnDesiredState.CONNECT, source, automatic = true) { rule in rules }
+        }
     }
 
     private fun startTimeScheduleLoop() {
-        scheduleJob?.cancel()
-        scheduleJob = scope.launch(Dispatchers.IO) {
+        scheduleJob = scope.launch {
             while (true) {
-                delay(30_000L)
-                val prefs = UserPreferencesRepository(context)
-                if (!prefs.isMasterEnabledSync()) continue
-                val cal = Calendar.getInstance()
-                val hour = cal.get(Calendar.HOUR_OF_DAY)
-                val minute = cal.get(Calendar.MINUTE)
-                val minuteKey = "$hour:$minute"
-                if (minuteKey == lastTriggeredMinuteKey) continue
-
-                val db = AppDatabase.getInstance(context)
-                val rules = AutomationRuleRepository(db.automationRuleDao()).getEnabledRulesSync()
-                val logRepo = ExecutionLogRepository(db.executionLogDao())
+                val time = Calendar.getInstance()
+                val hour = time.get(Calendar.HOUR_OF_DAY)
+                val minute = time.get(Calendar.MINUTE)
+                val minuteKey = "${time.get(Calendar.YEAR)}:${time.get(Calendar.DAY_OF_YEAR)}:$hour:$minute"
                 val matching = rules.filter {
                     it.triggerType == TriggerType.SCHEDULED_TIME.key &&
-                        it.scheduledHour == hour &&
-                        it.scheduledMinute == minute
+                        it.scheduledHour == hour && it.scheduledMinute == minute
                 }
-                if (matching.isNotEmpty()) {
-                    lastTriggeredMinuteKey = minuteKey
-                    matching.forEach { rule ->
-                        val service = AppMonitorAccessibilityService.ServiceRef.current
-                        if (service != null && rule.vpnAppPackage.isNotBlank()) {
-                            service.triggerManualExecution(rule, VpnDesiredState.CONNECT)
-                        }
-                        if (rule.toggleFlashlightOnOpen) {
-                            FlashlightHelper.setFlashlight(context, true)
-                        }
-                        logRepo.log(
-                            workflowName = rule.ruleName,
-                            actionType = "Scheduled Time ($hour:%02d)".format(minute),
-                            status = ExecutionStatus.SUCCESS,
-                            detailMessage = "Triggered scheduled workflow '${rule.ruleName}'."
-                        )
+                for (rule in matching) {
+                    if (rule !in rules || lastRunMinute[rule.id] == minuteKey) continue
+                    lastRunMinute[rule.id] = minuteKey
+                    scope.launch {
+                        runner.run(rule, VpnDesiredState.CONNECT, "Daily Schedule", automatic = true) { rule in rules }
                     }
                 }
+                delay(60_000L - (time.timeInMillis % 60_000L))
             }
         }
     }
+
+    fun stop() = updateRules(emptyList())
 }

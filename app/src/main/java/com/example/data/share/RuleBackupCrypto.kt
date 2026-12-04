@@ -21,7 +21,9 @@ object RuleBackupCrypto {
     const val ENCRYPTED_SCHEMA = "vpnflow_encrypted_v1"
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
+    const val MIN_EXPORT_PASSWORD_LENGTH = 12
     private const val ITERATIONS = 100_000
+    private const val EXPORT_ITERATIONS = 600_000
     private const val KEY_LENGTH_BITS = 256
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -39,12 +41,12 @@ object RuleBackupCrypto {
     }
 
     fun encrypt(plainText: String, password: String): Result<String> = runCatching {
-        require(password.length >= 4) { "Password must be at least 4 characters." }
+        require(password.length >= MIN_EXPORT_PASSWORD_LENGTH) { "Password must be at least 12 characters." }
         val rng = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { rng.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { rng.nextBytes(it) }
 
-        val key = deriveKey(password, salt)
+        val key = deriveKey(password, salt, EXPORT_ITERATIONS)
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
@@ -52,7 +54,7 @@ object RuleBackupCrypto {
         val envelope = buildJsonObject {
             put("schema", ENCRYPTED_SCHEMA)
             put("kdf", PBKDF2_ALGORITHM)
-            put("iterations", ITERATIONS)
+            put("iterations", EXPORT_ITERATIONS)
             put("salt", encodeBase64(salt))
             put("iv", encodeBase64(iv))
             put("cipherText", encodeBase64(cipherBytes))
@@ -71,7 +73,8 @@ object RuleBackupCrypto {
         val iv = decodeBase64(envelope["iv"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val cipherBytes = decodeBase64(envelope["cipherText"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val iterations = (envelope["iterations"]?.jsonPrimitive?.intOrNull ?: ITERATIONS)
-            .coerceIn(10_000, 500_000)
+        require(iterations in 10_000..EXPORT_ITERATIONS) { "Unsupported iteration count." }
+        require(salt.size == SALT_BYTES && iv.size == IV_BYTES) { "Invalid salt or IV." }
 
         val key = deriveKey(password, salt, iterations)
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -83,9 +86,16 @@ object RuleBackupCrypto {
     private fun deriveKey(password: String, salt: ByteArray, iterations: Int = ITERATIONS): SecretKeySpec {
         val spec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
         val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
-        val rawKey = factory.generateSecret(spec).encoded
-        spec.clearPassword()
-        return SecretKeySpec(rawKey, "AES")
+        try {
+            val rawKey = factory.generateSecret(spec).encoded
+            return try {
+                SecretKeySpec(rawKey, "AES")
+            } finally {
+                rawKey.fill(0)
+            }
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private const val BASE64_ALPHABET =

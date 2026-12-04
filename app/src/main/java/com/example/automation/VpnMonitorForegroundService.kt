@@ -13,8 +13,12 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.data.local.AutomationRule
+import com.example.data.local.TriggerType
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AutomationRuleRepository
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,14 +26,33 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+@AndroidEntryPoint
 class VpnMonitorForegroundService : Service() {
+    @Inject lateinit var routineRunner: RoutineRunner
 
     companion object {
         private const val CHANNEL_ID = "vpnflow_monitor_channel"
         private const val NOTIFICATION_ID = 10042
         const val ACTION_TOGGLE_MASTER = "com.example.action.TOGGLE_MASTER"
 
-        fun start(context: Context) {
+        internal fun needsBackgroundMonitor(rule: AutomationRule): Boolean = rule.isEnabled &&
+            rule.triggerType in setOf(
+                TriggerType.WIFI_CONNECTED.key, TriggerType.POWER_CONNECTED.key, TriggerType.SCHEDULED_TIME.key
+            )
+
+        suspend fun startIfNeeded(context: Context) {
+            val enabled = UserPreferencesRepository(context).isMasterEnabledSync()
+            val rules = AppDatabase.getInstance(context).automationRuleDao().getEnabledRulesSync()
+            if (enabled && rules.any(::needsBackgroundMonitor) &&
+                !AutomationRuntimeState.status.value.isForegroundServiceRunning
+            ) {
+                runCatching { start(context) }.onFailure {
+                    android.util.Log.w("VpnMonitor", "Background monitor could not start", it)
+                }
+            }
+        }
+
+        private fun start(context: Context) {
             val intent = Intent(context, VpnMonitorForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -56,20 +79,24 @@ class VpnMonitorForegroundService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(activeCount = 0, masterEnabled = true, isArabic = true))
         AutomationRuntimeState.setForegroundServiceRunning(true)
-        triggerMonitorHelper = TriggerMonitorHelper(applicationContext, serviceScope)
-        triggerMonitorHelper.start()
+        triggerMonitorHelper = TriggerMonitorHelper(applicationContext, serviceScope, routineRunner)
 
         serviceScope.launch {
             combine(
                 ruleRepository.allRules,
                 preferencesRepository.preferencesFlow
             ) { rules, prefs ->
-                Triple(rules.count { it.isEnabled }, prefs.masterAutomationEnabled, prefs.isArabic)
-            }.collect { (enabledCount, masterEnabled, isArabic) ->
+                Triple(rules.filter { needsBackgroundMonitor(it) }, prefs.masterAutomationEnabled, prefs.isArabic)
+            }.collect { (activeRules, masterEnabled, isArabic) ->
+                triggerMonitorHelper.updateRules(if (masterEnabled) activeRules else emptyList())
+                if (activeRules.isEmpty()) {
+                    stopSelf()
+                    return@collect
+                }
                 val manager = getSystemService(NotificationManager::class.java)
                 manager?.notify(
                     NOTIFICATION_ID,
-                    buildNotification(enabledCount, masterEnabled, isArabic)
+                    buildNotification(activeRules.size, masterEnabled, isArabic)
                 )
             }
         }
@@ -147,7 +174,7 @@ class VpnMonitorForegroundService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_routine_tile)
             .setContentTitle(getString(R.string.fgs_notification_title))
             .setContentText(contentText)
             .setContentIntent(openAppIntent)

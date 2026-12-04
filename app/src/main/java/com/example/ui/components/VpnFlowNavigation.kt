@@ -93,6 +93,7 @@ fun VpnFlowAdaptiveScaffold(
     modifier: Modifier = Modifier,
     topBar: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -102,6 +103,7 @@ fun VpnFlowAdaptiveScaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = topBar,
             floatingActionButton = floatingActionButton,
+            snackbarHost = snackbarHost,
             bottomBar = {
                 if (isTopLevelRoute && !useRail) {
                     VpnFlowBottomNavigationBar(

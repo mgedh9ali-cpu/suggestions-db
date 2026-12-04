@@ -16,72 +16,74 @@ class AudioRecorderHelper {
         private const val SAMPLE_RATE = 16000
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
+        private const val MAX_PCM_BYTES = SAMPLE_RATE * 2 * 30
     }
 
-    private var audioRecord: AudioRecord? = null
-    private val isRecording = AtomicBoolean(false)
-    private val pcmBuffer = ByteArrayOutputStream()
-    private var recordingThread: Thread? = null
+    private class Recording(val recorder: AudioRecord) {
+        val active = AtomicBoolean(true)
+        val pcm = ByteArrayOutputStream()
+    }
 
+    private var recording: Recording? = null
+
+    @Synchronized
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
-        if (isRecording.get()) return true
-        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        if (minBuf <= 0) return false
-
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            SAMPLE_RATE,
-            CHANNEL_CONFIG,
-            AUDIO_FORMAT,
-            minBuf * 2
-        )
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
+        if (recording != null) return true
+        val minBufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
+        if (minBufferSize <= 0) return false
+        val recorder = try {
+            AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT, minBufferSize * 2)
+        } catch (_: Exception) {
+            return false
+        }
+        try {
+            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        } catch (_: Exception) {
+            runCatching { recorder.release() }
             return false
         }
 
-        pcmBuffer.reset()
-        audioRecord = recorder
-        isRecording.set(true)
-        recorder.startRecording()
-
-        recordingThread = Thread {
-            val buffer = ByteArray(minBuf)
-            while (isRecording.get()) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    synchronized(pcmBuffer) {
-                        pcmBuffer.write(buffer, 0, read)
+        val session = Recording(recorder)
+        recording = session
+        Thread({
+            val buffer = ByteArray(minBufferSize)
+            try {
+                while (session.active.get() && session.pcm.size() < MAX_PCM_BYTES) {
+                    val read = recorder.read(buffer, 0, minOf(buffer.size, MAX_PCM_BYTES - session.pcm.size()))
+                    if (read <= 0) break
+                    synchronized(session.pcm) {
+                        if (session.active.get()) session.pcm.write(buffer, 0, read)
                     }
                 }
+            } catch (_: IllegalStateException) {
+                // Stop/disconnect can interrupt a pending AudioRecord.read.
+            } finally {
+                runCatching { recorder.stop() }
             }
-        }.apply { start() }
-
+        }, "VpnFlow microphone").start()
         return true
     }
 
     suspend fun stopAndGetWavBytes(): ByteArray = withContext(Dispatchers.IO) {
-        isRecording.set(false)
-        runCatching { recordingThread?.join(500) }
-        recordingThread = null
-        runCatching {
-            audioRecord?.stop()
-            audioRecord?.release()
-        }
-        audioRecord = null
-
-        val pcmData = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
-        wrapPcmAsWav(pcmData)
+        val session = stopRecording()
+        wrapPcmAsWav(session?.let { synchronized(it.pcm) { it.pcm.toByteArray() } } ?: ByteArray(0))
     }
 
     fun release() {
-        isRecording.set(false)
-        runCatching {
-            audioRecord?.stop()
-            audioRecord?.release()
-        }
-        audioRecord = null
+        stopRecording()
+    }
+
+    @Synchronized
+    private fun stopRecording(): Recording? {
+        val session = recording ?: return null
+        recording = null
+        session.active.set(false)
+        runCatching { session.recorder.stop() }
+        runCatching { session.recorder.release() }
+        return session
     }
 
     private fun wrapPcmAsWav(pcmData: ByteArray): ByteArray {

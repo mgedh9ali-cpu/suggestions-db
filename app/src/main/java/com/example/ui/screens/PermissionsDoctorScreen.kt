@@ -2,9 +2,10 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.os.Build
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,15 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.R
 import com.example.automation.DeviceHealthStatus
 import com.example.automation.OemCompatibilityManager
 import com.example.ui.i18n.LocalAppStrings
@@ -74,6 +71,14 @@ fun PermissionsDoctorScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    fun openSetting(opened: Boolean) {
+        if (!opened) Toast.makeText(
+            context,
+            if (strings.isArabic) "تعذّر فتح الإعداد من هذا الجهاز." else "This system setting could not be opened.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Automatically refresh permission status when returning from System Settings
@@ -89,7 +94,8 @@ fun PermissionsDoctorScreen(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        if (!granted) openSetting(oemManager.openAppNotificationSettings())
         onRefresh()
     }
 
@@ -111,14 +117,6 @@ fun PermissionsDoctorScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_device_doctor),
-                            contentDescription = strings.doctorTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(155.dp)
-                        )
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -195,7 +193,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isAccessibilityEnabled,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_accessibility_btn",
-                    onAction = { oemManager.openAccessibilitySettings() }
+                    onAction = { openSetting(oemManager.openAccessibilitySettings()) }
                 )
             }
 
@@ -208,7 +206,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isIgnoringBatteryOptimization,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_battery_btn",
-                    onAction = { oemManager.requestIgnoreBatteryOptimization() }
+                    onAction = { openSetting(oemManager.requestIgnoreBatteryOptimization()) }
                 )
             }
 
@@ -224,6 +222,8 @@ fun PermissionsDoctorScreen(
                     onAction = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            openSetting(oemManager.openAppNotificationSettings())
                         }
                     }
                 )
@@ -238,7 +238,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isOverlayGranted,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_overlay_btn",
-                    onAction = { oemManager.openOverlaySettings() }
+                    onAction = { openSetting(oemManager.openOverlaySettings()) }
                 )
             }
 
@@ -251,7 +251,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isNotificationListenerEnabled,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_notif_listener_btn",
-                    onAction = { oemManager.openNotificationListenerSettings() }
+                    onAction = { openSetting(oemManager.openNotificationListenerSettings()) }
                 )
             }
 
@@ -264,7 +264,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isWriteSettingsGranted,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_write_settings_btn",
-                    onAction = { oemManager.openWriteSettings() }
+                    onAction = { openSetting(oemManager.openWriteSettings()) }
                 )
             }
 
@@ -277,7 +277,7 @@ fun PermissionsDoctorScreen(
                     isHealthy = deviceHealth.isDndPolicyGranted,
                     actionLabel = strings.openSettings,
                     testTag = "doctor_dnd_policy_btn",
-                    onAction = { oemManager.openDndPolicySettings() }
+                    onAction = { openSetting(oemManager.openDndPolicySettings()) }
                 )
             }
 
@@ -337,7 +337,7 @@ fun PermissionsDoctorScreen(
                         }
 
                         Button(
-                            onClick = { oemManager.openOemAutostartSettings() },
+                            onClick = { openSetting(oemManager.openOemAutostartSettings()) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("doctor_oem_autostart_btn")

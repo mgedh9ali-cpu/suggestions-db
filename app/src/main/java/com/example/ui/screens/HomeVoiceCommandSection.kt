@@ -6,11 +6,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,12 +33,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,17 +73,6 @@ fun HomeVoiceCommandButton(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "home_voice_pulse")
-    val scale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isRecording) 1.05f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(650),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "voice_btn_scale"
-    )
-
     FilledTonalButton(
         onClick = {
             if (isRecording) {
@@ -120,7 +102,6 @@ fun HomeVoiceCommandButton(
             )
         },
         modifier = modifier
-            .scale(scale)
             .heightIn(min = 48.dp)
             .testTag("home_gemini_voice_button")
     ) {
@@ -138,7 +119,11 @@ fun HomeVoiceCommandButton(
         }
         Spacer(Modifier.width(6.dp))
         Text(
-            text = if (isRecording) strings.voiceCommandStopLabel else strings.voiceCommandButtonLabel,
+            text = when {
+                isRecording -> strings.voiceCommandStopLabel
+                voiceState is HomeVoiceUiState.Error -> strings.voiceCommandRetry
+                else -> strings.voiceCommandButtonLabel
+            },
             maxLines = 1
         )
         if (!isRecording && !isProcessing) {
@@ -157,7 +142,6 @@ fun HomeVoiceStatusCard(
     voiceState: HomeVoiceUiState,
     onStopAndExecute: () -> Unit,
     onCancelRecording: () -> Unit,
-    onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -329,14 +313,6 @@ fun HomeVoiceStatusCard(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
-                        TextButton(
-                            onClick = onRetry,
-                            modifier = Modifier.testTag("home_voice_retry_btn")
-                        ) {
-                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.voiceCommandRetry)
-                        }
                     }
                     HomeVoiceUiState.Idle -> Unit
                 }

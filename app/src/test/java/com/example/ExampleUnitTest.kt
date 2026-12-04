@@ -240,10 +240,13 @@ class ExampleUnitTest {
             vpnAppPackage = "com.wireguard.android",
             vpnAppLabel = "WireGuard",
             autoRestoreState = true,
-            targetBrightnessPercent = 75
+            targetBrightnessPercent = 75,
+            recordedTapX = 0.2f,
+            recordedTapY = 0.8f
         )
 
-        val encryptedResult = WorkflowShareManager.exportEncryptedRuleJson(rule, "secret-1234")
+        assertTrue(WorkflowShareManager.exportEncryptedRuleJson(rule, "short-pass").isFailure)
+        val encryptedResult = WorkflowShareManager.exportEncryptedRuleJson(rule, "secret-123456")
         assertTrue(encryptedResult.isSuccess)
         val payload = encryptedResult.getOrThrow()
 
@@ -256,12 +259,15 @@ class ExampleUnitTest {
         assertTrue(WorkflowShareManager.importRuleFromJson(payload, "wrong-pass").isFailure)
 
         // Importing with right password restores original Arabic name & settings
-        val imported = WorkflowShareManager.importRuleFromJson(payload, "secret-1234")
+        val imported = WorkflowShareManager.importRuleFromJson(payload, "secret-123456")
         assertTrue(imported.isSuccess)
         val decoded = imported.getOrThrow()
+        assertTrue(!decoded.isEnabled)
         assertEquals("حماية تيليغرام المشفرة", decoded.ruleName)
         assertEquals("com.wireguard.android", decoded.vpnAppPackage)
         assertEquals(75, decoded.targetBrightnessPercent)
+        assertEquals(0.2f, decoded.recordedTapX)
+        assertEquals(0.8f, decoded.recordedTapY)
     }
 
     @Test

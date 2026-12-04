@@ -37,6 +37,7 @@ import com.example.ui.i18n.ArabicStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.VpnFlowTheme
+import com.example.ui.screens.RuleEditorScreen
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -190,6 +191,27 @@ class NavigationShellComposeTest {
         composeRule.onNodeWithTag("vpnflow_nav_rail").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_doctor_badge", useUnmergedTree = true)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun editorSaveIsVisibleAndReportsMissingNameWithoutScrolling() {
+        var saveCalled = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides ArabicStrings) {
+                VpnFlowTheme(darkTheme = false) {
+                    RuleEditorScreen(
+                        existingRule = null,
+                        installedApps = emptyList(),
+                        onSave = { saveCalled = true },
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("save_rule_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("اكتب اسم الروتين.").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(!saveCalled) }
     }
 
     @Composable

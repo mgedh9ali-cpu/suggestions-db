@@ -50,8 +50,7 @@ class PanicModeUseCase(
             val vpnRule = enabledRules.firstOrNull { it.vpnAppPackage.isNotBlank() }
                 ?: currentRules.firstOrNull { it.vpnAppPackage.isNotBlank() }
             if (vpnRule != null) {
-                service.triggerManualExecution(vpnRule, VpnDesiredState.DISCONNECT)
-                disconnectDispatched = true
+                disconnectDispatched = service.triggerManualExecution(vpnRule, VpnDesiredState.DISCONNECT)
             }
         }
 
