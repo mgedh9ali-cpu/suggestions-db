@@ -1,6 +1,10 @@
 package com.example.ui.viewmodel
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAutomationRepository
@@ -17,8 +21,11 @@ import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +63,7 @@ sealed interface LiveVoiceUiState {
 
 @HiltViewModel
 class AiStudioViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val aiRepository: AiAutomationRepository,
     private val ruleRepository: AutomationRuleRepository,
     private val oemManager: OemCompatibilityManager,
@@ -95,6 +103,7 @@ class AiStudioViewModel @Inject constructor(
     val liveVoiceState: StateFlow<LiveVoiceUiState> = _liveVoiceState.asStateFlow()
 
     private var deepThinkJob: Job? = null
+    private var liveConnectJob: Job? = null
 
     @OptIn(PublicPreviewAPI::class)
     private var liveSession: LiveSession? = null
@@ -256,36 +265,62 @@ class AiStudioViewModel @Inject constructor(
 
     @OptIn(PublicPreviewAPI::class)
     fun startLiveConversation(installedApps: List<InstalledAppInfo>, isArabic: Boolean) {
+        if (liveConnectJob?.isActive == true || liveSession != null) return
         cachedInstalledApps = installedApps
-        viewModelScope.launch {
-            _liveVoiceState.value = LiveVoiceUiState.Connecting
+        _liveVoiceState.value = LiveVoiceUiState.Connecting
+        liveConnectJob = viewModelScope.launch {
+            var opened: LiveSession? = null
             try {
                 val rules = ruleRepository.getAllRulesSync()
-                val liveModel = aiRepository.createLiveModel(rules, isArabic)
-                val session = liveModel.connect()
-                liveSession = session
+                val session = aiRepository.createLiveModel(rules, isArabic).connect()
+                opened = session
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    throw SecurityException("Microphone permission is required.")
+                }
                 session.startAudioConversation(::handleLiveFunctionCall)
+                liveSession = session
                 _liveVoiceState.value = LiveVoiceUiState.Connected()
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: SecurityException) {
+                _liveVoiceState.value = LiveVoiceUiState.Error(
+                    if (isArabic) "اسمح بالميكروفون لبدء المحادثة." else "Allow microphone access to start the conversation."
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Live API connection failed", e)
-                _liveVoiceState.value = LiveVoiceUiState.Error(
-                    e.localizedMessage ?: "Failed to connect to Gemini Live."
-                )
+                _liveVoiceState.value = LiveVoiceUiState.Error(e.localizedMessage ?: "Failed to connect to Gemini Live.")
+            } finally {
+                val failedSession = opened
+                if (failedSession != null && liveSession !== failedSession) {
+                    withContext(NonCancellable) { runCatching { failedSession.close() } }
+                }
             }
         }
     }
 
     @OptIn(PublicPreviewAPI::class)
     fun stopLiveConversation() {
-        viewModelScope.launch {
-            runCatching {
-                liveSession?.stopAudioConversation()
-                liveSession?.close()
+        liveConnectJob?.cancel()
+        val session = liveSession
+        liveSession = null
+        _liveVoiceState.value = LiveVoiceUiState.Disconnected
+        if (session != null) viewModelScope.launch {
+            withContext(NonCancellable) {
+                runCatching { session.stopAudioConversation() }
+                runCatching { session.close() }
             }
-            liveSession = null
-            _liveVoiceState.value = LiveVoiceUiState.Disconnected
+        }
+    }
+
+    fun stopMicrophone() {
+        if (_isRecordingMic.value) {
+            _isRecordingMic.value = false
+            audioRecorder.release()
+        }
+        if (_liveVoiceState.value == LiveVoiceUiState.Connecting || _liveVoiceState.value is LiveVoiceUiState.Connected) {
+            stopLiveConversation()
         }
     }
 

@@ -449,6 +449,10 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun stopRecordingOnBackground() {
+        if (_homeVoiceState.value is HomeVoiceUiState.Recording) cancelHomeVoiceCommand()
+    }
+
     fun cancelHomeVoiceCommand() {
         audioRecorder.release()
         _homeVoiceState.value = HomeVoiceUiState.Idle

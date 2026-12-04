@@ -173,12 +173,15 @@ private fun VpnFlowAppShell(
             }
         }
     }
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, dashboardVm, aiVm) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 FloatingTriggerOverlayService.hide(context)
                 dashboardVm.refreshDeviceHealth()
                 dashboardVm.retryBackgroundMonitor()
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                dashboardVm.stopRecordingOnBackground()
+                aiVm.stopMicrophone()
             }
         }
         lifecycle.addObserver(observer)
