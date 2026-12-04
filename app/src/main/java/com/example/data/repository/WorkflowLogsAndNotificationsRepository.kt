@@ -18,7 +18,7 @@ class ExecutionLogRepository(private val dao: ExecutionLogDao) {
         detailMessage: String,
         failedReasonCode: FailedReasonCode = FailedReasonCode.NONE
     ) {
-        dao.insertLog(
+        dao.insertAndPrune(
             ExecutionLogEntity(
                 workflowName = workflowName,
                 actionType = actionType,

@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +108,7 @@ import com.example.ui.util.rememberVpnHaptics
 import com.example.ui.viewmodel.HomeVoiceUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -894,6 +896,7 @@ private fun ShareWorkflowDialog(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var encryptWithPassword by remember { mutableStateOf(false) }
     var backupPassword by remember { mutableStateOf("") }
 
@@ -927,11 +930,19 @@ private fun ShareWorkflowDialog(
         val payload = filePayload
         filePayload = null
         if (uri != null && payload != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val output = checkNotNull(context.contentResolver.openOutputStream(uri, "wt"))
+                        output.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    }.isSuccess
                 }
-                Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
+                val message = if (saved) {
+                    if (strings.isArabic) "تم حفظ ملف الروتين." else "Routine file saved."
+                } else {
+                    if (strings.isArabic) "تعذّر حفظ الملف." else "The file could not be saved."
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         }
     }

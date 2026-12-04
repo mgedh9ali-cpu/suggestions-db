@@ -51,7 +51,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.ai.configureAppCheck
 import com.example.automation.FloatingTriggerOverlayService
 import com.example.automation.RoutinesTileService
 import com.example.automation.VpnMonitorForegroundService
@@ -111,9 +110,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure App Check with launch intent before any UI or Firebase operations
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         // Protect sensitive VPN & automation controls against tapjacking overlays
@@ -425,6 +421,7 @@ private fun VpnFlowAppShell(
                         ) { entry ->
                             val ruleId = entry.arguments?.getLong("ruleId") ?: -1L
                             var loadedRule by remember(ruleId) { mutableStateOf<AutomationRule?>(null) }
+                            var isSaving by remember(ruleId) { mutableStateOf(false) }
                             var isLoadingRule by remember(ruleId) { mutableStateOf(ruleId > 0L) }
                             LaunchedEffect(ruleId) {
                                 if (ruleId > 0L) {
@@ -446,10 +443,19 @@ private fun VpnFlowAppShell(
                                 existingRule = loadedRule,
                                 installedApps = installedApps,
                                 isLoadingApps = isLoadingApps,
+                                isSaving = isSaving,
                                 onSave = { rule ->
-                                    dashboardVm.saveRule(rule) {
-                                        navController.popBackStack()
-                                        showMessage(if (strings.isArabic) "تم حفظ الروتين." else "Routine saved.")
+                                    if (!isSaving) {
+                                        isSaving = true
+                                        dashboardVm.saveRule(rule) { saved ->
+                                            isSaving = false
+                                            if (saved) {
+                                                if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                                                showMessage(if (strings.isArabic) "تم حفظ الروتين." else "Routine saved.")
+                                            } else {
+                                                showMessage(if (strings.isArabic) "تعذّر حفظ الروتين. حاول مجددًا." else "The routine could not be saved. Try again.")
+                                            }
+                                        }
                                     }
                                 },
                                 onBack = { navController.popBackStack() }

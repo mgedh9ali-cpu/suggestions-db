@@ -25,8 +25,10 @@ class RoutineRunner @Inject constructor(
         rule: AutomationRule,
         desiredState: VpnDesiredState,
         source: String,
-        automatic: Boolean = false
+        automatic: Boolean = false,
+        isCurrent: () -> Boolean = { true }
     ): Boolean = lock.withLock {
+        if (!isCurrent()) return@withLock false
         val starting = desiredState == VpnDesiredState.CONNECT
         val hasSettings = rule.targetBrightnessPercent != null ||
             rule.targetMediaVolumePercent != null || rule.enableDndOnOpen

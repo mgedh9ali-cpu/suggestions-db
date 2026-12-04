@@ -240,7 +240,9 @@ class ExampleUnitTest {
             vpnAppPackage = "com.wireguard.android",
             vpnAppLabel = "WireGuard",
             autoRestoreState = true,
-            targetBrightnessPercent = 75
+            targetBrightnessPercent = 75,
+            recordedTapX = 0.2f,
+            recordedTapY = 0.8f
         )
 
         assertTrue(WorkflowShareManager.exportEncryptedRuleJson(rule, "short-pass").isFailure)
@@ -264,6 +266,8 @@ class ExampleUnitTest {
         assertEquals("حماية تيليغرام المشفرة", decoded.ruleName)
         assertEquals("com.wireguard.android", decoded.vpnAppPackage)
         assertEquals(75, decoded.targetBrightnessPercent)
+        assertEquals(0.2f, decoded.recordedTapX)
+        assertEquals(0.8f, decoded.recordedTapY)
     }
 
     @Test

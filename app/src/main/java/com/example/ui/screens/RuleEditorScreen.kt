@@ -66,6 +66,7 @@ import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
+import com.example.data.share.WorkflowShareManager
 import com.example.ui.components.SkeletonAppPickerRow
 import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
@@ -76,6 +77,7 @@ fun RuleEditorScreen(
     existingRule: AutomationRule?,
     installedApps: List<InstalledAppInfo>,
     isLoadingApps: Boolean = false,
+    isSaving: Boolean = false,
     onSave: (AutomationRule) -> Unit,
     onBack: () -> Unit
 ) {
@@ -178,6 +180,7 @@ fun RuleEditorScreen(
                         }
 
                         Button(
+                            enabled = !isSaving,
                             onClick = {
                                 val isAppTrigger = triggerType == TriggerType.APP_OPEN_CLOSE
                                 val vpnAction = selectedVpnPackage.isNotBlank() &&
@@ -277,7 +280,7 @@ fun RuleEditorScreen(
                 OutlinedTextField(
                     value = ruleName,
                     onValueChange = {
-                        ruleName = it
+                        ruleName = it.take(WorkflowShareManager.MAX_RULE_NAME_LENGTH)
                         showValidationError = false
                     },
                     label = { Text(strings.ruleNameLabel) },

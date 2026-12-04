@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
+import com.example.MainActivity
 import com.example.data.local.AppDatabase
 import com.example.data.local.AutomationRule
 import com.example.data.local.ExecutionStatus
@@ -18,6 +19,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class AppMonitorAccessibilityService : AccessibilityService() {
@@ -56,7 +62,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     private val vpnExecutor = VpnAutomationExecutor()
 
     private var activeRule: AutomationRule? = null
-    private var lastObservedPackage: String? = null
+    private val observedPackage = MutableStateFlow("")
+    private var foregroundJob: Job? = null
     private var pendingDisconnectJob: Job? = null
 
     override fun onCreate() {
@@ -66,11 +73,29 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         logRepository = ExecutionLogRepository(db.executionLogDao())
         preferencesRepository = UserPreferencesRepository(applicationContext)
         stateSnapshotManager = StateSnapshotManager(applicationContext, logRepository)
-        ServiceRef.current = this
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        ServiceRef.current = this
+        foregroundJob?.cancel()
+        foregroundJob = serviceScope.launch {
+            combine(
+                observedPackage,
+                ruleRepository.allRules.map { rules ->
+                    rules.filter { it.isEnabled && it.triggerType == TriggerType.APP_OPEN_CLOSE.key }
+                }.distinctUntilChanged(),
+                preferencesRepository.preferencesFlow.map { it.masterAutomationEnabled }.distinctUntilChanged()
+            ) { pkg, rules, enabled -> Triple(pkg, rules, enabled) }
+                .conflate()
+                .collect { (pkg, rules, enabled) ->
+                    val active = activeRule
+                    if (!enabled || (active != null && active !in rules)) {
+                        clearActiveRule()
+                    }
+                    if (enabled && pkg.isNotEmpty()) handleForegroundPackageChange(pkg, rules)
+                }
+        }
         AutomationRuntimeState.setAccessibilityConnected(true)
         Log.i(TAG, "Accessibility service connected")
     }
@@ -92,30 +117,13 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (rawPkg == lastObservedPackage) {
-            return
-        }
-        lastObservedPackage = rawPkg
+        if (rawPkg == observedPackage.value) return
+        observedPackage.value = rawPkg
         AutomationRuntimeState.updateForegroundPackage(rawPkg)
-
-        serviceScope.launch {
-            handleForegroundPackageChange(rawPkg)
-        }
     }
 
-    private suspend fun handleForegroundPackageChange(foregroundPkg: String) {
-        val masterEnabled = preferencesRepository.isMasterEnabledSync()
-        if (!masterEnabled) {
-            FloatingTriggerOverlayService.hide(applicationContext)
-            return
-        }
-
-        val enabledRules = ruleRepository.getEnabledRulesSync()
-        if (enabledRules.isEmpty()) {
-            FloatingTriggerOverlayService.hide(applicationContext)
-            return
-        }
-
+    private suspend fun handleForegroundPackageChange(foregroundPkg: String, enabledRules: List<AutomationRule>) {
+        if (foregroundPkg != observedPackage.value) return
         val currentActive = activeRule
         if (currentActive != null && foregroundPkg == currentActive.vpnAppPackage &&
             currentActive.vpnAppPackage.isNotBlank()
@@ -133,10 +141,15 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             pendingDisconnectJob = null
 
             val isSameRuleActive = currentActive?.id == matchedRule.id
-            if (currentActive != null && !isSameRuleActive && currentActive.autoRestoreState) {
-                stateSnapshotManager.restoreSnapshotIfPresent(currentActive.id)
-                if (currentActive.toggleFlashlightOnOpen) {
-                    FlashlightHelper.setFlashlight(applicationContext, false)
+            if (currentActive != null && !isSameRuleActive) {
+                restoreDeviceSettings(currentActive)
+                if (currentActive.vpnAppPackage != matchedRule.vpnAppPackage || !matchedRule.connectOnOpen) {
+                    disconnectOnExit(currentActive, foregroundPkg)
+                }
+                if (foregroundPkg != observedPackage.value || !preferencesRepository.isMasterEnabledSync()) {
+                    activeRule = null
+                    AutomationRuntimeState.setActiveVpnRule(null, null)
+                    return
                 }
             }
             activeRule = matchedRule
@@ -169,7 +182,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             }
 
             // 3. VPN Connect on Open
-            val alreadyConnectedSameVpn = currentActive != null &&
+            val alreadyConnectedSameVpn = VpnAutomationExecutor.isVpnTransportActive(this) && currentActive != null &&
                 currentActive.vpnAppPackage == matchedRule.vpnAppPackage &&
                 matchedRule.vpnAppPackage.isNotBlank()
 
@@ -202,33 +215,40 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                         return@launch
                     }
 
+                    if (activeRule != ruleToExit) return@launch
                     activeRule = null
                     AutomationRuntimeState.setActiveVpnRule(null, null)
-
-                    // Auto-Restore previous system state (brightness / DND / volume / flashlight)
-                    if (ruleToExit.autoRestoreState) {
-                        stateSnapshotManager.restoreSnapshotIfPresent(ruleToExit.id)
-                        if (ruleToExit.toggleFlashlightOnOpen && FlashlightHelper.isTorchOn()) {
-                            FlashlightHelper.setFlashlight(applicationContext, false)
-                        }
-                    }
-
-                    if (ruleToExit.disconnectOnClose && ruleToExit.vpnAppPackage.isNotBlank()) {
-                        val ok = vpnExecutor.execute(
-                            service = this@AppMonitorAccessibilityService,
-                            rule = ruleToExit,
-                            desiredState = VpnDesiredState.DISCONNECT,
-                            returnToPackage = latestForeground.takeIf { it.isNotBlank() },
-                            logRepository = logRepository
-                        )
-                        if (ok) {
-                            preferencesRepository.setLastActionSummary(
-                                "Disconnected ${ruleToExit.vpnAppLabel} (${ruleToExit.ruleName})"
-                            )
-                        }
-                    }
+                    restoreDeviceSettings(ruleToExit)
+                    disconnectOnExit(ruleToExit, latestForeground)
                 }
             }
+        }
+    }
+
+    private suspend fun clearActiveRule() {
+        pendingDisconnectJob?.cancel()
+        pendingDisconnectJob = null
+        FloatingTriggerOverlayService.hide(applicationContext)
+        val rule = activeRule
+        activeRule = null
+        AutomationRuntimeState.setActiveVpnRule(null, null)
+        if (rule != null) restoreDeviceSettings(rule)
+    }
+
+    private suspend fun restoreDeviceSettings(rule: AutomationRule) {
+        if (!rule.autoRestoreState) return
+        stateSnapshotManager.restoreSnapshotIfPresent(rule.id)
+        if (rule.toggleFlashlightOnOpen && FlashlightHelper.isTorchOn()) {
+            FlashlightHelper.setFlashlight(applicationContext, false)
+        }
+    }
+
+    private suspend fun disconnectOnExit(rule: AutomationRule, returnTo: String) {
+        if (!rule.disconnectOnClose || rule.vpnAppPackage.isBlank() ||
+            !preferencesRepository.isMasterEnabledSync()
+        ) return
+        if (vpnExecutor.execute(this, rule, VpnDesiredState.DISCONNECT, returnTo.ifBlank { null }, logRepository)) {
+            preferencesRepository.setLastActionSummary("Disconnected ${rule.vpnAppLabel} (${rule.ruleName})")
         }
     }
 
@@ -251,7 +271,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun shouldIgnorePackageOrOverlay(pkg: String, className: String): Boolean {
-        if (pkg == packageName) return true
+        if (pkg == packageName) return className != MainActivity::class.java.name
         if (IGNORED_SYSTEM_PACKAGES.contains(pkg)) return true
         val lowerPkg = pkg.lowercase()
         if (KNOWN_IME_HINTS.any { lowerPkg.contains(it) }) return true
@@ -278,7 +298,11 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         FloatingTriggerOverlayService.hide(applicationContext)
         AutomationRuntimeState.setAccessibilityConnected(false)
         ServiceRef.current = null
+        val rule = activeRule
         serviceScope.cancel()
+        activeRule = null
+        AutomationRuntimeState.setActiveVpnRule(null, null)
+        if (rule != null) CoroutineScope(Dispatchers.Main.immediate).launch { restoreDeviceSettings(rule) }
     }
 
     object ServiceRef {

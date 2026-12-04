@@ -225,10 +225,18 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun saveRule(rule: AutomationRule, onSaved: () -> Unit = {}) {
+    fun saveRule(rule: AutomationRule, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            ruleRepository.saveRule(rule)
-            onSaved()
+            try {
+                ruleRepository.saveRule(rule)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to save routine", e)
+                onResult(false)
+                return@launch
+            }
+            onResult(true)
         }
     }
 

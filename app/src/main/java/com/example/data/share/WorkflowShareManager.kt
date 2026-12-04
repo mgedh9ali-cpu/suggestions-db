@@ -18,6 +18,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -27,6 +28,7 @@ import kotlinx.serialization.json.put
 
 object WorkflowShareManager {
     private const val SCHEMA_VERSION = 1
+    const val MAX_RULE_NAME_LENGTH = 120
     const val MAX_IMPORT_CHARS = 64 * 1024
 
     private val prettyJson = Json { prettyPrint = true }
@@ -51,6 +53,12 @@ object WorkflowShareManager {
         put("autoReturnToTarget", rule.autoReturnToTarget)
         put("delayMs", rule.delayMs)
         put("strategy", rule.strategy.key)
+        val tapX = rule.recordedTapX.validCoordinate()
+        val tapY = rule.recordedTapY.validCoordinate()
+        if (tapX != null && tapY != null) {
+            put("recordedTapX", tapX)
+            put("recordedTapY", tapY)
+        }
         if (rule.wireGuardTunnelName != null) put("wireGuardTunnelName", rule.wireGuardTunnelName)
         else put("wireGuardTunnelName", JsonNull)
         put("autoRestoreState", rule.autoRestoreState)
@@ -74,8 +82,11 @@ object WorkflowShareManager {
     }
 
     fun exportEncryptedRuleJson(rule: AutomationRule, password: String): Result<String> {
-        val plain = exportRuleToJson(rule)
-        return RuleBackupCrypto.encrypt(plain, password)
+        val compact = exportRuleCompactJson(rule)
+        return RuleBackupCrypto.encrypt(compact, password).mapCatching { envelope ->
+            require(envelope.length <= MAX_IMPORT_CHARS) { "Encrypted workflow is too large." }
+            envelope
+        }
     }
 
     fun isEncryptedPayload(raw: String): Boolean =
@@ -101,10 +112,13 @@ object WorkflowShareManager {
                 ?: emptyList()
             val ruleName = json["ruleName"]?.jsonPrimitive?.contentOrNull?.ifBlank { "Imported Workflow" }
                 ?: throw IllegalArgumentException("Missing ruleName")
-            require(ruleName.length <= 120) { "Workflow name is too long." }
+            require(ruleName.length <= MAX_RULE_NAME_LENGTH) { "Workflow name is too long." }
             val vpnPkg = json["vpnAppPackage"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val vpnLabel = json["vpnAppLabel"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
                 ?: vpnPkg.ifBlank { "VPN" }
+
+            val tapX = json["recordedTapX"]?.jsonPrimitive?.floatOrNull.validCoordinate()
+            val tapY = json["recordedTapY"]?.jsonPrimitive?.floatOrNull.validCoordinate()
 
             AutomationRule(
                 ruleName = ruleName,
@@ -120,6 +134,8 @@ object WorkflowShareManager {
                 isEnabled = false,
                 delayMs = (json["delayMs"]?.jsonPrimitive?.longOrNull ?: 1500L).coerceIn(300L, 10_000L),
                 strategy = VpnExecutionStrategy.fromKey(json["strategy"]?.jsonPrimitive?.contentOrNull),
+                recordedTapX = tapX.takeIf { tapY != null },
+                recordedTapY = tapY.takeIf { tapX != null },
                 wireGuardTunnelName = json["wireGuardTunnelName"]
                     ?.takeIf { it !is JsonNull }
                     ?.jsonPrimitive
@@ -147,6 +163,8 @@ object WorkflowShareManager {
             )
         }
     }
+
+    private fun Float?.validCoordinate(): Float? = this?.takeIf { it.isFinite() && it in 0f..1f }
 
     fun generateQrCodeBitmap(content: String, sizePx: Int = 512): ImageBitmap? {
         return runCatching {
