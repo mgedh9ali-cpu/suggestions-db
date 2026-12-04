@@ -1,137 +1,124 @@
 package com.example.automation
 
-import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import com.example.MainActivity
-import com.example.data.local.AppDatabase
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.AutomationRuleRepository
-import com.example.data.repository.ExecutionLogRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.util.Locale
+import javax.inject.Inject
 
-/**
- * Handles Gemini App Actions and Deep Links:
- * vpnflow://rule?rule_name=<name>&action=enable|disable|toggle|connect|disconnect
- */
-class CommandReceiverActivity : Activity() {
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+@AndroidEntryPoint
+class CommandReceiverActivity : ComponentActivity() {
+    @Inject lateinit var rules: AutomationRuleRepository
+    @Inject lateinit var preferences: UserPreferencesRepository
+    @Inject lateinit var runner: RoutineRunner
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val data = intent.data
+        if (intent.action != Intent.ACTION_VIEW || data == null ||
+            data.toString().length > 2048 ||
+            !((data.scheme == "vpnflow" && data.authority == "rule" && data.path.isNullOrEmpty()) ||
+                (data.scheme == "https" && data.authority == "vpnflow.app" && data.path == "/rule"))
+        ) {
+            finish()
+            return
+        }
 
-        val data = intent?.data
-        val ruleName = data?.getQueryParameter("rule_name")
-            ?: intent?.getStringExtra("rule_name")
-            ?: ""
-        val action = (data?.getQueryParameter("action")
-            ?: intent?.getStringExtra("action")
-            ?: "toggle").lowercase()
+        val id = data.getQueryParameter("rule_id")
+        val name = data.getQueryParameter("rule_name")?.trim().orEmpty()
+        val action = data.getQueryParameter("action")?.lowercase(Locale.ROOT) ?: "toggle"
+        val all = id == null && name.equals("all", ignoreCase = true)
+        if (action !in setOf("enable", "disable", "toggle", "connect", "run", "disconnect") ||
+            (id == null && name.isBlank()) || (all && action in setOf("connect", "run", "disconnect"))
+        ) {
+            finish()
+            return
+        }
 
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val repo = AutomationRuleRepository(db.automationRuleDao())
-            val prefs = UserPreferencesRepository(applicationContext)
-
-            val message: String = if (ruleName.equals("all", ignoreCase = true) || ruleName.isBlank()) {
-                val all = repo.getAllRulesSync()
-                when (action) {
-                    "enable" -> {
-                        repo.setAllRulesEnabled(true)
-                        prefs.setMasterEnabled(true)
-                        "Enabled all ${all.size} automation rules"
-                    }
-                    "disable" -> {
-                        repo.setAllRulesEnabled(false)
-                        "Disabled all automation rules"
-                    }
-                    else -> {
-                        val currentMaster = prefs.isMasterEnabledSync()
-                        prefs.setMasterEnabled(!currentMaster)
-                        if (!currentMaster) "Automation Engine Enabled" else "Automation Engine Paused"
-                    }
-                }
+        lifecycleScope.launch {
+            val arabic = preferences.preferencesFlow.first().isArabic
+            val rule = if (all) null else if (id != null) {
+                id.toLongOrNull()?.takeIf { it > 0 }?.let { rules.getRuleById(it) }
             } else {
-                val matched = repo.getRuleByNameIgnoreCase(ruleName.trim())
-                    ?: repo.getAllRulesSync().firstOrNull {
-                        it.ruleName.contains(ruleName.trim(), ignoreCase = true)
-                    }
-
-                if (matched == null) {
-                    "Rule '$ruleName' not found"
-                } else {
-                    when (action) {
-                        "enable" -> {
-                            repo.setRuleEnabled(matched.id, true)
-                            prefs.setMasterEnabled(true)
-                            "Enabled rule: ${matched.ruleName}"
-                        }
-                        "disable" -> {
-                            repo.setRuleEnabled(matched.id, false)
-                            "Disabled rule: ${matched.ruleName}"
-                        }
-                        "connect", "run" -> {
-                            repo.setRuleEnabled(matched.id, true)
-                            val logRepo = ExecutionLogRepository(db.executionLogDao())
-                            val snapshotMgr = StateSnapshotManager(applicationContext, logRepo)
-                            snapshotMgr.applyAndSnapshotForRule(matched)
-                            if (matched.toggleFlashlightOnOpen) {
-                                FlashlightHelper.setFlashlight(applicationContext, !FlashlightHelper.isTorchOn())
-                            }
-                            if (matched.vpnAppPackage.isNotBlank()) {
-                                val service = AppMonitorAccessibilityService.ServiceRef.current
-                                if (service != null) {
-                                    service.triggerManualExecution(matched, VpnDesiredState.CONNECT)
-                                    "Triggered ${matched.ruleName}"
-                                } else {
-                                    "Enable Accessibility Service to auto-connect ${matched.ruleName}"
-                                }
-                            } else {
-                                "Executed shortcut: ${matched.ruleName}"
-                            }
-                        }
-                        "disconnect" -> {
-                            if (matched.toggleFlashlightOnOpen && FlashlightHelper.isTorchOn()) {
-                                FlashlightHelper.setFlashlight(applicationContext, false)
-                            }
-                            if (matched.vpnAppPackage.isNotBlank()) {
-                                val service = AppMonitorAccessibilityService.ServiceRef.current
-                                if (service != null) {
-                                    service.triggerManualExecution(matched, VpnDesiredState.DISCONNECT)
-                                    "Triggered VPN disconnect for ${matched.ruleName}"
-                                } else {
-                                    "Enable Accessibility Service to auto-disconnect ${matched.ruleName}"
-                                }
-                            } else {
-                                "Stopped shortcut: ${matched.ruleName}"
-                            }
-                        }
-                        else -> {
-                            val newState = !matched.isEnabled
-                            repo.setRuleEnabled(matched.id, newState)
-                            if (newState) "Enabled rule: ${matched.ruleName}"
-                            else "Disabled rule: ${matched.ruleName}"
-                        }
-                    }
-                }
+                rules.getAllRulesSync().singleOrNull { it.ruleName.equals(name, ignoreCase = true) }
             }
-
-            prefs.setLastActionSummary(message)
-            AutomationRuntimeState.recordEvent(message)
-
-            withContext(Dispatchers.Main) {
-                Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
-                if (intent?.getBooleanExtra("open_ui", false) == true) {
-                    startActivity(Intent(this@CommandReceiverActivity, MainActivity::class.java))
-                }
+            if (!all && rule == null) {
+                Toast.makeText(
+                    this@CommandReceiverActivity,
+                    if (arabic) "الاختصار غير موجود أو الاسم مكرر" else "Shortcut missing or name is duplicated",
+                    Toast.LENGTH_SHORT
+                ).show()
                 finish()
+                return@launch
             }
+
+            val label = rule?.ruleName ?: if (arabic) "كل الروتينات" else "All routines"
+            val verb = when (action) {
+                "enable" -> if (arabic) "تفعيل" else "Enable"
+                "disable" -> if (arabic) "تعطيل" else "Disable"
+                "toggle" -> if (arabic) "تبديل حالة" else "Toggle"
+                "disconnect" -> if (arabic) "إيقاف" else "Stop"
+                else -> if (arabic) "تشغيل" else "Run"
+            }
+            AlertDialog.Builder(this@CommandReceiverActivity)
+                .setTitle(if (arabic) "تأكيد الاختصار" else "Confirm shortcut")
+                .setMessage("$verb · $label")
+                .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    lifecycleScope.launch execute@{
+                        val completed = when {
+                            all -> {
+                                if (action == "toggle") {
+                                    val enabled = !preferences.isMasterEnabledSync()
+                                    preferences.setMasterEnabled(enabled)
+                                    if (enabled) VpnMonitorForegroundService.startIfNeeded(applicationContext)
+                                    else VpnMonitorForegroundService.stop(applicationContext)
+                                } else {
+                                    rules.setAllRulesEnabled(action == "enable")
+                                    if (action == "enable") VpnMonitorForegroundService.startIfNeeded(applicationContext)
+                                }
+                                true
+                            }
+                            else -> {
+                                val selected = rule ?: return@execute
+                                when (action) {
+                                    "enable", "disable", "toggle" -> {
+                                        val enabled = action == "enable" || (action == "toggle" && !selected.isEnabled)
+                                        rules.setRuleEnabled(selected.id, enabled)
+                                        if (enabled) VpnMonitorForegroundService.startIfNeeded(applicationContext)
+                                        true
+                                    }
+                                    else -> runner.run(
+                                        selected,
+                                        if (action == "disconnect") VpnDesiredState.DISCONNECT else VpnDesiredState.CONNECT,
+                                        "Confirmed Shortcut"
+                                    )
+                                }
+                            }
+                        }
+                        val message = if (completed) {
+                            if (arabic) "تم التنفيذ · $label" else "Completed · $label"
+                        } else {
+                            if (arabic) "تعذّر إكمال الاختصار. راجع سجل التنفيذ." else "Shortcut could not complete. Check the execution log."
+                        }
+                        Toast.makeText(this@CommandReceiverActivity, message, Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                }
+                .setOnCancelListener { finish() }
+                .create()
+                .apply {
+                    show()
+                    getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+                }
         }
     }
 }

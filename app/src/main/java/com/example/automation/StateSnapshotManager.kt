@@ -3,6 +3,7 @@ package com.example.automation
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.example.data.local.AutomationRule
@@ -30,11 +31,12 @@ class StateSnapshotManager(
 
     private var activeSnapshot: SystemStateSnapshot? = null
 
-    suspend fun applyAndSnapshotForRule(rule: AutomationRule) {
+    suspend fun applyAndSnapshotForRule(rule: AutomationRule): Boolean {
         val wantsBrightness = rule.targetBrightnessPercent != null
         val wantsDnd = rule.enableDndOnOpen
         val wantsVolume = rule.targetMediaVolumePercent != null
-        if (!wantsBrightness && !wantsDnd && !wantsVolume) return
+        if (!wantsBrightness && !wantsDnd && !wantsVolume) return true
+        var succeeded = true
 
         var prevBrightness: Int? = null
         var prevBrightnessMode: Int? = null
@@ -53,26 +55,30 @@ class StateSnapshotManager(
                         context.contentResolver,
                         Settings.System.SCREEN_BRIGHTNESS
                     )
-                    Settings.System.putInt(
+                    check(Settings.System.putInt(
                         context.contentResolver,
                         Settings.System.SCREEN_BRIGHTNESS_MODE,
                         Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-                    )
+                    ))
                     val target255 = ((rule.targetBrightnessPercent!!.coerceIn(5, 100) / 100f) * 255f)
                         .roundToInt().coerceIn(10, 255)
-                    Settings.System.putInt(
+                    check(Settings.System.putInt(
                         context.contentResolver,
                         Settings.System.SCREEN_BRIGHTNESS,
                         target255
-                    )
+                    ))
                     logRepository?.log(
                         workflowName = rule.ruleName,
                         actionType = "Brightness -> ${rule.targetBrightnessPercent}%",
                         status = ExecutionStatus.SUCCESS,
                         detailMessage = "Saved previous brightness ($prevBrightness) and applied ${rule.targetBrightnessPercent}%"
                     )
-                }.onFailure { Log.e(TAG, "Failed to update brightness", it) }
+                }.onFailure {
+                    succeeded = false
+                    Log.e(TAG, "Failed to apply brightness", it)
+                }
             } else {
+                succeeded = false
                 logRepository?.log(
                     workflowName = rule.ruleName,
                     actionType = "Brightness -> ${rule.targetBrightnessPercent}%",
@@ -88,7 +94,12 @@ class StateSnapshotManager(
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             if (nm != null && nm.isNotificationPolicyAccessGranted) {
                 runCatching {
-                    prevFilter = nm.currentInterruptionFilter
+                    prevFilter = if (Build.VERSION.SDK_INT >= 35) {
+                        // Android 15+ toggles an app-owned DND rule.
+                        NotificationManager.INTERRUPTION_FILTER_ALL
+                    } else {
+                        nm.currentInterruptionFilter
+                    }
                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
                     logRepository?.log(
                         workflowName = rule.ruleName,
@@ -96,8 +107,12 @@ class StateSnapshotManager(
                         status = ExecutionStatus.SUCCESS,
                         detailMessage = "Saved previous DND mode ($prevFilter) and enabled Priority DND"
                     )
-                }.onFailure { Log.e(TAG, "Failed to set DND", it) }
+                }.onFailure {
+                    succeeded = false
+                    Log.e(TAG, "Failed to apply DND", it)
+                }
             } else {
+                succeeded = false
                 logRepository?.log(
                     workflowName = rule.ruleName,
                     actionType = "Enable DND",
@@ -111,7 +126,9 @@ class StateSnapshotManager(
         // 3. Media Volume
         if (wantsVolume) {
             val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audio != null) {
+            if (audio == null || audio.isVolumeFixed) {
+                succeeded = false
+            } else {
                 runCatching {
                     prevVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                     val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -124,11 +141,14 @@ class StateSnapshotManager(
                         status = ExecutionStatus.SUCCESS,
                         detailMessage = "Saved previous media volume ($prevVolume) and adjusted volume"
                     )
-                }.onFailure { Log.e(TAG, "Failed to set volume", it) }
+                }.onFailure {
+                    succeeded = false
+                    Log.e(TAG, "Failed to apply volume", it)
+                }
             }
         }
 
-        if (rule.autoRestoreState && (prevBrightness != null || prevFilter != null || prevVolume != null)) {
+        if (rule.autoRestoreState && activeSnapshot?.ruleId != rule.id && (prevBrightness != null || prevFilter != null || prevVolume != null)) {
             activeSnapshot = SystemStateSnapshot(
                 ruleId = rule.id,
                 ruleName = rule.ruleName,
@@ -138,6 +158,7 @@ class StateSnapshotManager(
                 previousMediaVolume = prevVolume
             )
         }
+        return succeeded
     }
 
     suspend fun restoreSnapshotIfPresent(ruleId: Long) {

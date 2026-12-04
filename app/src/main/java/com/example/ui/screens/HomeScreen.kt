@@ -117,6 +117,7 @@ import com.example.automation.VpnDesiredState
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
+import com.example.data.share.RuleBackupCrypto
 import com.example.data.share.WorkflowShareManager
 import com.example.domain.usecase.RuleFilterCategory
 import com.example.domain.usecase.VpnFlowAnalyticsSummary
@@ -129,6 +130,7 @@ import com.example.ui.theme.StatusWarning
 import com.example.ui.util.rememberVpnHaptics
 import com.example.ui.viewmodel.HomeVoiceUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -852,6 +854,7 @@ private fun AutomationRuleCard(
 ) {
     val strings = LocalAppStrings.current
     val triggerType = TriggerType.fromKey(rule.triggerType)
+    val canDoubleTapToRun = !isSelectionMode && rule.isEnabled && triggerType == TriggerType.MANUAL_SHORTCUT
     val hasAutoRestoreSettings = rule.autoRestoreState && (
         rule.targetBrightnessPercent != null ||
             rule.enableDndOnOpen ||
@@ -886,6 +889,7 @@ private fun AutomationRuleCard(
                         onToggleSelection()
                     }
                 },
+                onDoubleClick = if (canDoubleTapToRun) onTestConnect else null,
                 onLongClick = {
                     if (!isSelectionMode) {
                         onEnterSelectionMode()
@@ -984,6 +988,13 @@ private fun AutomationRuleCard(
                             leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
+                    TriggerType.POWER_CONNECTED -> {
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(if (strings.isArabic) "توصيل الشاحن" else "Charger connected") },
+                            leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) }
+                        )
+                    }
                     TriggerType.SCHEDULED_TIME -> {
                         AssistChip(
                             onClick = {},
@@ -999,7 +1010,12 @@ private fun AutomationRuleCard(
                     TriggerType.MANUAL_SHORTCUT -> {
                         AssistChip(
                             onClick = {},
-                            label = { Text(strings.triggerManualShortcut, style = MaterialTheme.typography.labelSmall) },
+                            label = {
+                                val label = if (canDoubleTapToRun) {
+                                    if (strings.isArabic) "نقرتان للتشغيل" else "Double-tap to run"
+                                } else strings.triggerManualShortcut
+                                Text(label, style = MaterialTheme.typography.labelSmall)
+                            },
                             leadingIcon = { Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
@@ -1336,21 +1352,21 @@ private fun ShareWorkflowDialog(
     var encryptWithPassword by remember { mutableStateOf(false) }
     var backupPassword by remember { mutableStateOf("") }
 
-    val exportedPayload by produceState(
-        initialValue = WorkflowShareManager.exportRuleToJson(rule),
-        key1 = rule,
-        key2 = encryptWithPassword,
-        key3 = backupPassword
-    ) {
-        value = withContext(Dispatchers.Default) {
-            if (encryptWithPassword && backupPassword.length >= 4) {
+    val plainPayload = remember(rule) { WorkflowShareManager.exportRuleToJson(rule) }
+    var encryptedPayload by remember(rule, encryptWithPassword, backupPassword) { mutableStateOf<String?>(null) }
+    var encryptionFailed by remember(rule, encryptWithPassword, backupPassword) { mutableStateOf(false) }
+    var filePayload by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rule, encryptWithPassword, backupPassword) {
+        if (encryptWithPassword && backupPassword.length >= RuleBackupCrypto.MIN_EXPORT_PASSWORD_LENGTH) {
+            delay(300L)
+            val encryption = withContext(Dispatchers.Default) {
                 WorkflowShareManager.exportEncryptedRuleJson(rule, backupPassword)
-                    .getOrElse { WorkflowShareManager.exportRuleToJson(rule) }
-            } else {
-                WorkflowShareManager.exportRuleToJson(rule)
             }
+            encryptedPayload = encryption.getOrNull()
+            encryptionFailed = encryption.isFailure
         }
     }
+    val exportedPayload = if (encryptWithPassword) encryptedPayload else plainPayload
 
     val compactJson = remember(rule) { WorkflowShareManager.exportRuleCompactJson(rule) }
     val qrBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = compactJson) {
@@ -1358,15 +1374,17 @@ private fun ShareWorkflowDialog(
             WorkflowShareManager.generateQrCodeBitmap(compactJson, 480)
         }
     }
-    val canExport = !encryptWithPassword || backupPassword.length >= 4
+    val canExport = exportedPayload != null
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) {
+        val payload = filePayload
+        filePayload = null
+        if (uri != null && payload != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(exportedPayload.toByteArray(Charsets.UTF_8))
+                    out.write(payload.toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
             }
@@ -1429,6 +1447,9 @@ private fun ShareWorkflowDialog(
                     )
                 }
                 if (encryptWithPassword) {
+                    if (encryptionFailed) {
+                        Text(if (strings.isArabic) "تعذّر تشفير النسخة." else "Unable to encrypt the backup.")
+                    }
                     OutlinedTextField(
                         value = backupPassword,
                         onValueChange = { backupPassword = it },
@@ -1449,7 +1470,8 @@ private fun ShareWorkflowDialog(
                         enabled = canExport,
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("VpnFlow JSON", exportedPayload))
+                            val payload = exportedPayload ?: return@OutlinedButton
+                            cm.setPrimaryClip(ClipData.newPlainText("VpnFlow JSON", payload))
                             Toast.makeText(context, strings.copiedToast, Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.weight(1f)
@@ -1461,10 +1483,11 @@ private fun ShareWorkflowDialog(
                     OutlinedButton(
                         enabled = canExport,
                         onClick = {
+                            val payload = exportedPayload ?: return@OutlinedButton
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, rule.ruleName)
-                                putExtra(Intent.EXTRA_TEXT, exportedPayload)
+                                putExtra(Intent.EXTRA_TEXT, payload)
                             }
                             context.startActivity(Intent.createChooser(sendIntent, rule.ruleName))
                         },
@@ -1480,6 +1503,7 @@ private fun ShareWorkflowDialog(
                     onClick = {
                         val safeName = rule.ruleName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "workflow" }
                         val suffix = if (encryptWithPassword) ".enc.json" else ".json"
+                        filePayload = exportedPayload ?: return@FilledTonalButton
                         saveFileLauncher.launch("${safeName}$suffix")
                     },
                     modifier = Modifier.fillMaxWidth()

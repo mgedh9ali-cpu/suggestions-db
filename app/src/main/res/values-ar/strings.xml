@@ -1,4 +1,5 @@
 <resources>
+    <string name="routines_tile_label">الروتينات</string>
     <string name="app_name">VpnFlow</string>
     <string name="accessibility_service_label">محرك أتمتة VpnFlow</string>
     <string name="accessibility_service_description">يراقب فتح وإغلاق التطبيقات المختارة لتشغيل أو إيقاف تطبيق الـ VPN تلقائياً، مع تجاهل شريط الإشعارات ولوحة المفاتيح.</string>

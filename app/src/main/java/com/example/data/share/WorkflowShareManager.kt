@@ -27,6 +27,7 @@ import kotlinx.serialization.json.put
 
 object WorkflowShareManager {
     private const val SCHEMA_VERSION = 1
+    const val MAX_IMPORT_CHARS = 64 * 1024
 
     private val prettyJson = Json { prettyPrint = true }
     private val compactJsonFormat = Json { prettyPrint = false }
@@ -77,10 +78,12 @@ object WorkflowShareManager {
         return RuleBackupCrypto.encrypt(plain, password)
     }
 
-    fun isEncryptedPayload(raw: String): Boolean = RuleBackupCrypto.isEncryptedPayload(raw)
+    fun isEncryptedPayload(raw: String): Boolean =
+        raw.length <= MAX_IMPORT_CHARS && RuleBackupCrypto.isEncryptedPayload(raw)
 
     fun importRuleFromJson(rawJson: String, password: String? = null): Result<AutomationRule> {
         return runCatching {
+            require(rawJson.length <= MAX_IMPORT_CHARS) { "Workflow is too large." }
             val resolvedJson = if (RuleBackupCrypto.isEncryptedPayload(rawJson)) {
                 val pwd = password?.takeIf { it.isNotEmpty() }
                     ?: throw IllegalArgumentException("Password required for encrypted backup.")
@@ -89,12 +92,16 @@ object WorkflowShareManager {
                 rawJson.trim()
             }
             val json = Json.parseToJsonElement(resolvedJson).jsonObject
+            require(json["schema"]?.jsonPrimitive?.contentOrNull == "vpnflow_workflow_v$SCHEMA_VERSION") {
+                "Unsupported workflow schema."
+            }
             val targets = json["targetAppPackages"]
                 ?.jsonArray
                 ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList()
             val ruleName = json["ruleName"]?.jsonPrimitive?.contentOrNull?.ifBlank { "Imported Workflow" }
                 ?: throw IllegalArgumentException("Missing ruleName")
+            require(ruleName.length <= 120) { "Workflow name is too long." }
             val vpnPkg = json["vpnAppPackage"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val vpnLabel = json["vpnAppLabel"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
                 ?: vpnPkg.ifBlank { "VPN" }
@@ -110,7 +117,7 @@ object WorkflowShareManager {
                 connectOnOpen = json["connectOnOpen"]?.jsonPrimitive?.booleanOrNull ?: true,
                 disconnectOnClose = json["disconnectOnClose"]?.jsonPrimitive?.booleanOrNull ?: true,
                 autoReturnToTarget = json["autoReturnToTarget"]?.jsonPrimitive?.booleanOrNull ?: true,
-                isEnabled = true,
+                isEnabled = false,
                 delayMs = (json["delayMs"]?.jsonPrimitive?.longOrNull ?: 1500L).coerceIn(300L, 10_000L),
                 strategy = VpnExecutionStrategy.fromKey(json["strategy"]?.jsonPrimitive?.contentOrNull),
                 wireGuardTunnelName = json["wireGuardTunnelName"]

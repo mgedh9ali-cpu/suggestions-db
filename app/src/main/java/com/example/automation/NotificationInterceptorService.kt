@@ -9,10 +9,11 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import android.widget.Toast
 import com.example.ai.AiAutomationRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.ExecutionStatus
@@ -25,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 
 class NotificationInterceptorService : NotificationListenerService() {
 
@@ -44,7 +44,9 @@ class NotificationInterceptorService : NotificationListenerService() {
     private val aiRepository = AiAutomationRepository()
 
     // Prevent reply loops on our own replies or rapid duplicate notifications
-    private val recentlyProcessedKeys = ConcurrentHashMap<String, Long>()
+    private val recentlyProcessedKeys = object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 256
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -66,11 +68,11 @@ class NotificationInterceptorService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        val fullBody = listOf(title, bigText.ifBlank { text }).filter { it.isNotBlank() }.joinToString(": ")
+        val fullBody = listOf(title, bigText.ifBlank { text }).filter { it.isNotBlank() }.joinToString(": ").take(4096)
         if (fullBody.isBlank()) return
 
         val dedupKey = "${sbn.key}_${fullBody.hashCode()}"
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val prevTime = recentlyProcessedKeys[dedupKey]
         if (prevTime != null && now - prevTime < 5_000L) return
         recentlyProcessedKeys[dedupKey] = now
@@ -80,6 +82,7 @@ class NotificationInterceptorService : NotificationListenerService() {
             val rules = notificationRuleRepo.getEnabledRulesSync()
             if (rules.isEmpty()) return@launch
 
+            val sensitiveNotification = isSensitiveNotification(fullBody)
             for (rule in rules) {
                 if (!matchesSourceApp(rule, pkg)) continue
                 if (!matchesKeywordOrRegex(rule, fullBody)) continue
@@ -87,8 +90,9 @@ class NotificationInterceptorService : NotificationListenerService() {
                 if (rule.extractOtpToClipboard) {
                     handleOtpExtraction(rule, fullBody)
                 }
-                if (rule.autoReplyEnabled) {
-                    handleAutoReply(rule, notification, title, text.ifBlank { bigText })
+                if (rule.autoReplyEnabled && !sensitiveNotification) {
+                    handleAutoReply(rule, notification, title.take(256), text.ifBlank { bigText }.take(4096))
+                    break
                 }
             }
         }
@@ -109,8 +113,13 @@ class NotificationInterceptorService : NotificationListenerService() {
         }
     }
 
-    private suspend fun handleOtpExtraction(rule: NotificationRuleEntity, content: String) {
-        val hasOtpHint = OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) }
+    private fun isSensitiveNotification(content: String): Boolean =
+        OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) } &&
+            DEFAULT_OTP_REGEX.containsMatchIn(content)
+
+    private fun handleOtpExtraction(rule: NotificationRuleEntity, content: String) {
+        val hasOtpHint = isSensitiveNotification(content)
+        if (!hasOtpHint) return
         val customRegex = rule.keywordOrRegex.trim().takeIf { it.isNotEmpty() }
         val code = if (customRegex != null) {
             runCatching {
@@ -120,21 +129,18 @@ class NotificationInterceptorService : NotificationListenerService() {
             DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1)
         } else {
             null
-        } ?: return
+        }?.takeIf { DEFAULT_OTP_REGEX.matches(it) } ?: return
 
         Handler(Looper.getMainLooper()).post {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("OTP Code", code))
-            Toast.makeText(applicationContext, "OTP copied: $code", Toast.LENGTH_SHORT).show()
+            val clip = ClipData.newPlainText("Verification code", code)
+            if (android.os.Build.VERSION.SDK_INT >= 24) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            }
+            runCatching { clipboard.setPrimaryClip(clip) }
         }
-
-        logRepo.log(
-            workflowName = rule.ruleName,
-            actionType = "OTP Extracted ($code)",
-            status = ExecutionStatus.SUCCESS,
-            detailMessage = "Copied verification code $code to clipboard."
-        )
-        AutomationRuntimeState.recordEvent("OTP Copied: $code")
     }
 
     private suspend fun handleAutoReply(
@@ -157,6 +163,7 @@ class NotificationInterceptorService : NotificationListenerService() {
         }
         if (replyAction == null || remoteInput == null) return
 
+        if (rule.useGeminiSmartReply && rule.sourceAppPackage.trim() in setOf("", "*")) return
         val replyBody = if (rule.useGeminiSmartReply) {
             aiRepository.generateSmartNotificationReply(
                 senderName = sender,
@@ -177,11 +184,11 @@ class NotificationInterceptorService : NotificationListenerService() {
 
             logRepo.log(
                 workflowName = rule.ruleName,
-                actionType = "Auto-Reply to $sender",
+                actionType = "Notification Auto-Reply",
                 status = ExecutionStatus.SUCCESS,
-                detailMessage = "Replied: \"$replyBody\""
+                detailMessage = "Reply sent."
             )
-            AutomationRuntimeState.recordEvent("Replied to $sender")
+            AutomationRuntimeState.recordEvent("Notification reply sent")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to send RemoteInput reply", e)
             logRepo.log(

@@ -89,6 +89,12 @@ internal fun TriggerSelectorCard(
                 onSelect = { onSelectTrigger(TriggerType.WIFI_CONNECTED) }
             )
             TriggerOptionRow(
+                label = if (strings.isArabic) "عند توصيل الشاحن" else "When charger is connected",
+                selected = triggerType == TriggerType.POWER_CONNECTED,
+                testTag = "trigger_power_connected",
+                onSelect = { onSelectTrigger(TriggerType.POWER_CONNECTED) }
+            )
+            TriggerOptionRow(
                 label = strings.triggerScheduledTime,
                 selected = triggerType == TriggerType.SCHEDULED_TIME,
                 testTag = "trigger_scheduled_time",

@@ -65,6 +65,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +111,7 @@ fun TemplatesAndLogsScreen(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val haptics = rememberVpnHaptics()
+    val fileScope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -117,10 +122,22 @@ fun TemplatesAndLogsScreen(
     val openJsonFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            val content = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
+        if (uri != null) fileScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val limit = WorkflowShareManager.MAX_IMPORT_CHARS
+                        val content = StringBuilder()
+                        val chunk = CharArray(4096)
+                        while (content.length <= limit) {
+                            val read = reader.read(chunk)
+                            if (read < 0) break
+                            content.append(chunk, 0, read)
+                        }
+                        content.takeIf { it.length <= limit }?.toString()
+                    }
+                }.getOrNull()
+            }
             if (content != null) {
                 if (WorkflowShareManager.isEncryptedPayload(content)) {
                     pendingEncryptedPayload = content
@@ -711,9 +728,10 @@ private fun AddNotificationRuleDialog(
     val strings = LocalAppStrings.current
     var ruleName by remember { mutableStateOf("") }
     var keywordOrRegex by remember { mutableStateOf("") }
-    var extractOtp by remember { mutableStateOf(true) }
+    var extractOtp by remember { mutableStateOf(false) }
     var autoReply by remember { mutableStateOf(false) }
-    var useGeminiReply by remember { mutableStateOf(true) }
+    var useGeminiReply by remember { mutableStateOf(false) }
+    var sourcePackage by remember { mutableStateOf("") }
     var staticReply by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -751,7 +769,16 @@ private fun AddNotificationRuleDialog(
                         checked = useGeminiReply,
                         onCheckedChange = { useGeminiReply = it }
                     )
-                    if (!useGeminiReply) {
+                    if (useGeminiReply) {
+                        Text(if (strings.isArabic) "يُرسل نص الإشعار واسم المرسل إلى Gemini لتوليد الرد." else "Notification text and sender are sent to Gemini to generate the reply.")
+                        OutlinedTextField(
+                            value = sourcePackage,
+                            onValueChange = { sourcePackage = it },
+                            label = { Text(if (strings.isArabic) "معرّف حزمة التطبيق المصدر" else "Source app package ID") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
                         OutlinedTextField(
                             value = staticReply,
                             onValueChange = { staticReply = it },
@@ -765,6 +792,8 @@ private fun AddNotificationRuleDialog(
         },
         confirmButton = {
             Button(
+                enabled = (extractOtp || autoReply) &&
+                    (!autoReply || !useGeminiReply || sourcePackage.trim().matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))),
                 onClick = {
                     val name = ruleName.trim().ifBlank {
                         if (strings.isArabic) "قاعدة إشعارات" else "Notification Rule"
@@ -772,12 +801,13 @@ private fun AddNotificationRuleDialog(
                     onSave(
                         NotificationRuleEntity(
                             ruleName = name,
-                            sourceAppPackage = "*",
+                            sourceAppPackage = sourcePackage.trim().ifEmpty { "*" },
                             keywordOrRegex = keywordOrRegex.trim(),
                             extractOtpToClipboard = extractOtp,
                             autoReplyEnabled = autoReply,
                             useGeminiSmartReply = useGeminiReply,
-                            staticReplyTemplate = staticReply.trim()
+                            staticReplyTemplate = staticReply.trim(),
+                            isEnabled = false
                         )
                     )
                 }

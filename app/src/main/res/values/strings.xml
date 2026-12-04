@@ -1,4 +1,5 @@
 <resources>
+    <string name="routines_tile_label">Routines</string>
     <string name="app_name">VpnFlow</string>
     <string name="accessibility_service_label">VpnFlow Automation Engine</string>
     <string name="accessibility_service_description">Detects when selected apps open or close to automatically trigger your chosen VPN app, while ignoring system overlays and keyboards.</string>

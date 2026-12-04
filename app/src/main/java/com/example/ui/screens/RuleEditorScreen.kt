@@ -91,8 +91,7 @@ fun RuleEditorScreen(
     }
     var selectedVpnPackage by remember(existingRule) {
         mutableStateOf(
-            existingRule?.vpnAppPackage
-                ?: installedApps.firstOrNull { it.isLikelyVpn }?.packageName.orEmpty()
+            existingRule?.vpnAppPackage.orEmpty()
         )
     }
     var connectOnOpen by remember(existingRule) { mutableStateOf(existingRule?.connectOnOpen ?: true) }
@@ -592,9 +591,11 @@ fun RuleEditorScreen(
 
                 Button(
                     onClick = {
-                        val hasAnyAction = selectedVpnPackage.isNotBlank() ||
-                            adjustBrightness || adjustVolume || enableDndOnOpen ||
-                            toggleFlashlightOnOpen || showFloatingBubble
+                        val isAppTrigger = triggerType == TriggerType.APP_OPEN_CLOSE
+                        val vpnAction = selectedVpnPackage.isNotBlank() &&
+                            (triggerType == TriggerType.MANUAL_SHORTCUT || connectOnOpen || (isAppTrigger && disconnectOnClose))
+                        val hasAnyAction = vpnAction || adjustBrightness || adjustVolume ||
+                            enableDndOnOpen || toggleFlashlightOnOpen || (isAppTrigger && showFloatingBubble)
                         val missingApps = triggerType == TriggerType.APP_OPEN_CLOSE && selectedTargetPackages.isEmpty()
 
                         if (ruleName.isBlank() || missingApps || !hasAnyAction) {

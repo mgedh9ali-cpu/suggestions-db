@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 enum class TriggerType(val key: String) {
     APP_OPEN_CLOSE("APP_OPEN_CLOSE"),
     WIFI_CONNECTED("WIFI_CONNECTED"),
+    POWER_CONNECTED("POWER_CONNECTED"),
     SCHEDULED_TIME("SCHEDULED_TIME"),
     MANUAL_SHORTCUT("MANUAL_SHORTCUT");
 

@@ -133,6 +133,12 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             pendingDisconnectJob = null
 
             val isSameRuleActive = currentActive?.id == matchedRule.id
+            if (currentActive != null && !isSameRuleActive && currentActive.autoRestoreState) {
+                stateSnapshotManager.restoreSnapshotIfPresent(currentActive.id)
+                if (currentActive.toggleFlashlightOnOpen) {
+                    FlashlightHelper.setFlashlight(applicationContext, false)
+                }
+            }
             activeRule = matchedRule
             AutomationRuntimeState.setActiveVpnRule(matchedRule.id, matchedRule.vpnAppPackage)
 

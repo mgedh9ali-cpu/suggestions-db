@@ -14,10 +14,9 @@ import com.example.automation.BatteryHealthMonitor
 import com.example.automation.BatterySettingsAction
 import com.example.automation.DeviceHealthStatus
 import com.example.automation.EngineStatusSnapshot
-import com.example.automation.FlashlightHelper
 import com.example.automation.OemCompatibilityManager
 import com.example.automation.PinnedShortcutHelper
-import com.example.automation.StateSnapshotManager
+import com.example.automation.RoutineRunner
 import com.example.automation.SystemBatteryTelemetry
 import com.example.automation.VpnDesiredState
 import com.example.automation.VpnMonitorForegroundService
@@ -51,6 +50,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -90,7 +90,7 @@ class DashboardViewModel @Inject constructor(
     private val appsProvider: InstalledAppsProvider,
     val oemManager: OemCompatibilityManager,
     val batteryHealthMonitor: BatteryHealthMonitor,
-    private val stateSnapshotManager: StateSnapshotManager,
+    private val routineRunner: RoutineRunner,
     private val aiRepository: AiAutomationRepository,
     private val audioRecorder: AudioRecorderHelper,
     private val computeAnalyticsUseCase: ComputeAnalyticsUseCase,
@@ -193,9 +193,10 @@ class DashboardViewModel @Inject constructor(
 
     fun syncForegroundService() {
         viewModelScope.launch {
-            val master = preferencesRepository.isMasterEnabledSync()
-            if (master) {
-                VpnMonitorForegroundService.start(appContext)
+            combine(ruleRepository.allRules, preferencesRepository.preferencesFlow) { rules, prefs ->
+                prefs.masterAutomationEnabled && rules.any { VpnMonitorForegroundService.needsBackgroundMonitor(it) }
+            }.distinctUntilChanged().collect { needed ->
+                if (needed) VpnMonitorForegroundService.startIfNeeded(appContext)
             }
         }
     }
@@ -204,7 +205,7 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.setMasterEnabled(enabled)
             if (enabled) {
-                VpnMonitorForegroundService.start(appContext)
+                VpnMonitorForegroundService.startIfNeeded(appContext)
             } else {
                 VpnMonitorForegroundService.stop(appContext)
             }
@@ -254,42 +255,10 @@ class DashboardViewModel @Inject constructor(
 
     fun testRuleExecution(rule: AutomationRule, desiredState: VpnDesiredState, onUnavailable: () -> Unit) {
         viewModelScope.launch {
-            if (desiredState == VpnDesiredState.CONNECT) {
-                stateSnapshotManager.applyAndSnapshotForRule(rule)
-                if (rule.toggleFlashlightOnOpen) {
-                    FlashlightHelper.setFlashlight(appContext, true)
-                }
-            } else {
-                if (rule.autoRestoreState) {
-                    stateSnapshotManager.restoreSnapshotIfPresent(rule.id)
-                }
-                if (rule.toggleFlashlightOnOpen) {
-                    FlashlightHelper.setFlashlight(appContext, false)
-                }
+            if (rule.vpnAppPackage.isNotBlank() && AppMonitorAccessibilityService.ServiceRef.current == null) {
+                onUnavailable()
             }
-
-            if (rule.vpnAppPackage.isNotBlank()) {
-                val service = AppMonitorAccessibilityService.ServiceRef.current
-                if (service == null) {
-                    logRepository.log(
-                        workflowName = rule.ruleName,
-                        actionType = "Manual Run",
-                        status = ExecutionStatus.FAILED,
-                        detailMessage = "Accessibility service is disabled.",
-                        failedReasonCode = FailedReasonCode.ACCESSIBILITY_OFF
-                    )
-                    onUnavailable()
-                    return@launch
-                }
-                service.triggerManualExecution(rule, desiredState)
-            } else {
-                logRepository.log(
-                    workflowName = rule.ruleName,
-                    actionType = if (desiredState == VpnDesiredState.CONNECT) "Manual Run" else "Manual Stop",
-                    status = ExecutionStatus.SUCCESS,
-                    detailMessage = "Executed non-VPN shortcut '${rule.ruleName}'."
-                )
-            }
+            routineRunner.run(rule, desiredState, "Manual Shortcut")
         }
     }
 

@@ -52,6 +52,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +90,7 @@ fun BatteryDoctorScreen(
     val strings = LocalAppStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    var careRefreshCount by remember { mutableIntStateOf(0) }
     BackHandler(onBack = onBack)
 
     DisposableEffect(lifecycleOwner) {
@@ -132,7 +136,10 @@ fun BatteryDoctorScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = onRefresh,
+                        onClick = {
+                            onRefresh()
+                            careRefreshCount++
+                        },
                         modifier = Modifier.testTag("battery_doctor_refresh")
                     ) {
                         Icon(
@@ -157,6 +164,9 @@ fun BatteryDoctorScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item(key = "device_care") {
+                    DeviceCarePanel(arabic = strings.isArabic, refreshCount = careRefreshCount)
+                }
                 // 1. Survival Reliability Score Card
                 item(key = "battery_score_hero") {
                     Card(
