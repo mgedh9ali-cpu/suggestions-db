@@ -19,6 +19,8 @@ class RoutineRunner @Inject constructor(
 ) {
     private val lock = Mutex()
 
+    fun hasSnapshot(ruleId: Long): Boolean = snapshots.hasSnapshot(ruleId)
+
     suspend fun run(
         rule: AutomationRule,
         desiredState: VpnDesiredState,
@@ -33,9 +35,9 @@ class RoutineRunner @Inject constructor(
             success = snapshots.applyAndSnapshotForRule(
                 if (automatic) rule.copy(autoRestoreState = false) else rule
             )
-        } else if (!starting && rule.autoRestoreState) {
-            snapshots.restoreSnapshotIfPresent(rule.id)
         }
+        val restoring = !starting && snapshots.hasSnapshot(rule.id)
+        if (restoring) success = snapshots.restoreSnapshotIfPresent(rule.id) && success
         if (rule.toggleFlashlightOnOpen) {
             success = FlashlightHelper.setFlashlight(context, starting) && success
         }
@@ -45,7 +47,7 @@ class RoutineRunner @Inject constructor(
             val service = AppMonitorAccessibilityService.ServiceRef.current
             success = (service?.triggerManualExecution(rule, desiredState) == true) && success
         }
-        val hasActions = wantsVpn || rule.toggleFlashlightOnOpen || hasSettings
+        val hasActions = wantsVpn || rule.toggleFlashlightOnOpen || restoring || (starting && hasSettings)
         logs.log(
             workflowName = rule.ruleName,
             actionType = source,

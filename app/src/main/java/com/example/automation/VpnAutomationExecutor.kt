@@ -91,27 +91,28 @@ class VpnAutomationExecutor(
         if (rule.vpnAppPackage.isBlank()) return@withLock false
         AutomationRuntimeState.setExecutingVpnAction(true)
         try {
-            val result = when (rule.strategy) {
+            val wasActive = isVpnTransportActive(service)
+            val shouldConnect = desiredState == VpnDesiredState.CONNECT
+            val sent = when (rule.strategy) {
                 VpnExecutionStrategy.GEMINI_VISION_CLICK -> {
                     executeGeminiVisionClick(service, rule, desiredState, logRepository)
                 }
                 VpnExecutionStrategy.DIRECT_INTENT -> {
-                    val sent = tryDirectIntent(service, rule, desiredState)
-                    if (!sent) {
-                        executeSmartUiClick(service, rule, desiredState)
-                    } else {
-                        true
-                    }
+                    if (tryDirectIntent(service, rule, desiredState)) {
+                        if (awaitVpnState(service, shouldConnect)) true
+                        else executeSmartUiClick(service, rule, desiredState)
+                    } else executeSmartUiClick(service, rule, desiredState)
                 }
                 VpnExecutionStrategy.QUICK_SETTINGS_TILE -> {
-                    executeQuickSettingsTile(service, rule)
+                    if (wasActive == shouldConnect) true else executeQuickSettingsTile(service, rule)
                 }
                 VpnExecutionStrategy.SMART_UI_CLICK -> {
                     executeSmartUiClick(service, rule, desiredState)
                 }
             }
 
-            if (result && rule.autoReturnToTarget && !returnToPackage.isNullOrBlank()) {
+            val result = sent && awaitVpnState(service, shouldConnect)
+            if (rule.autoReturnToTarget && !returnToPackage.isNullOrBlank()) {
                 delay(450L)
                 returnToTargetApp(service, returnToPackage)
             }
@@ -124,7 +125,11 @@ class VpnAutomationExecutor(
                 workflowName = rule.ruleName,
                 actionType = "$actionLabel ${rule.vpnAppLabel} (${rule.strategy.name})",
                 status = if (result) ExecutionStatus.SUCCESS else ExecutionStatus.FAILED,
-                detailMessage = if (result) "Executed successfully." else "Could not locate VPN toggle button on screen.",
+                detailMessage = when {
+                    result -> "Android reports the requested VPN connection state."
+                    sent -> "The VPN action was sent, but Android did not confirm the connection state."
+                    else -> "The VPN control did not respond. Check the selected VPN app and method."
+                },
                 failedReasonCode = if (result) FailedReasonCode.NONE else FailedReasonCode.VPN_BUTTON_NOT_FOUND
             )
             result
@@ -327,41 +332,17 @@ class VpnAutomationExecutor(
         }
         if (!windowReady) return false
 
-        val vpnAlreadyUp = isVpnTransportActive(service)
-        if (desiredState == VpnDesiredState.CONNECT && vpnAlreadyUp) {
-            return true
-        }
-        if (desiredState == VpnDesiredState.DISCONNECT && !vpnAlreadyUp) {
-            return true
-        }
+        val root = service.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != rule.vpnAppPackage) return false
 
-        val root = service.rootInActiveWindow
-        if (root?.packageName?.toString() != rule.vpnAppPackage) return false
-        if (root != null) {
-            val targetKeywords = if (desiredState == VpnDesiredState.CONNECT) {
-                CONNECT_KEYWORDS
-            } else {
-                DISCONNECT_KEYWORDS
-            }
-            val oppositeKeywords = if (desiredState == VpnDesiredState.CONNECT) {
-                DISCONNECT_KEYWORDS
-            } else {
-                CONNECT_KEYWORDS
-            }
+        val targetKeywords = if (desiredState == VpnDesiredState.CONNECT) CONNECT_KEYWORDS else DISCONNECT_KEYWORDS
+        val oppositeKeywords = if (desiredState == VpnDesiredState.CONNECT) DISCONNECT_KEYWORDS else CONNECT_KEYWORDS
+        val targetNode = findNodeByKeywords(root, targetKeywords, oppositeKeywords)
+        val oppositeNode = findNodeByKeywords(root, oppositeKeywords, targetKeywords)
+        if (targetNode == null && oppositeNode != null) return true
 
-            val alreadyInDesiredState = findNodeByKeywords(root, oppositeKeywords, emptyList()) != null &&
-                findNodeByKeywords(root, targetKeywords, oppositeKeywords) == null
-            if (alreadyInDesiredState) {
-                return true
-            }
-
-            val targetNode = findNodeByKeywords(root, targetKeywords, oppositeKeywords)
-                ?: findLikelyPowerButtonNode(root)
-
-            if (targetNode != null && performClickableAction(service, targetNode)) {
-                return true
-            }
-        }
+        val control = targetNode ?: findLikelyPowerButtonNode(root)
+        if (control != null && performClickableAction(service, control)) return true
 
         val tapX = rule.recordedTapX
         val tapY = rule.recordedTapY
@@ -372,6 +353,14 @@ class VpnAutomationExecutor(
         }
 
         return false
+    }
+
+    private suspend fun awaitVpnState(context: Context, connected: Boolean): Boolean {
+        repeat(12) {
+            if (isVpnTransportActive(context) == connected) return true
+            delay(250L)
+        }
+        return isVpnTransportActive(context) == connected
     }
 
     private suspend fun executeQuickSettingsTile(
@@ -385,7 +374,7 @@ class VpnAutomationExecutor(
         val root = service.rootInActiveWindow ?: return false
         val tileNode = findNodeByKeywords(
             root,
-            listOf(rule.vpnAppLabel, "VPN", "الشبكة الافتراضية")
+            listOf(rule.vpnAppLabel.trim()).filter { it.isNotEmpty() }
         )
         val clicked = if (tileNode != null) {
             performClickableAction(service, tileNode)
@@ -393,9 +382,9 @@ class VpnAutomationExecutor(
             false
         }
         delay(350L)
-        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        delay(200L)
-        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        if (service.rootInActiveWindow?.packageName?.toString() == root.packageName?.toString()) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }
         return clicked
     }
 

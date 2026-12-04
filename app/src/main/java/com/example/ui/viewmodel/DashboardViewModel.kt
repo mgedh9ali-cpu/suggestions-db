@@ -253,12 +253,65 @@ class DashboardViewModel @Inject constructor(
 
     suspend fun getRuleById(id: Long): AutomationRule? = ruleRepository.getRuleById(id)
 
-    fun testRuleExecution(rule: AutomationRule, desiredState: VpnDesiredState, onUnavailable: () -> Unit) {
+    private val _runningRuleId = MutableStateFlow<Long?>(null)
+    val runningRuleId = _runningRuleId.asStateFlow()
+    private val _restorableRuleId = MutableStateFlow<Long?>(null)
+    val restorableRuleId = _restorableRuleId.asStateFlow()
+
+    fun retryBackgroundMonitor() {
+        viewModelScope.launch { VpnMonitorForegroundService.startIfNeeded(appContext) }
+    }
+
+    fun setDarkThemeOverride(dark: Boolean?) {
+        viewModelScope.launch { preferencesRepository.setDarkThemeOverride(dark) }
+    }
+
+    fun testRuleExecution(
+        rule: AutomationRule,
+        desiredState: VpnDesiredState,
+        onResult: (String, Boolean) -> Unit
+    ) {
         viewModelScope.launch {
-            if (rule.vpnAppPackage.isNotBlank() && AppMonitorAccessibilityService.ServiceRef.current == null) {
-                onUnavailable()
+            val arabic = preferences.value.isArabic
+            val (message, canFix) = executeManualRule(rule, desiredState, arabic)
+            onResult(message, canFix)
+        }
+    }
+
+    private data class ManualRunResult(val message: String, val canFix: Boolean, val succeeded: Boolean)
+
+    private suspend fun executeManualRule(
+        rule: AutomationRule,
+        desiredState: VpnDesiredState,
+        arabic: Boolean
+    ): ManualRunResult {
+        if (!_runningRuleId.compareAndSet(null, rule.id)) {
+            return ManualRunResult(if (arabic) "يوجد روتين قيد التنفيذ." else "A routine is already running.", false, false)
+        }
+        try {
+            val needsAccess = rule.vpnAppPackage.isNotBlank() &&
+                AppMonitorAccessibilityService.ServiceRef.current == null
+            val needsBrightness = desiredState == VpnDesiredState.CONNECT &&
+                rule.targetBrightnessPercent != null && !oemManager.isWriteSettingsGranted()
+            val needsDnd = desiredState == VpnDesiredState.CONNECT &&
+                rule.enableDndOnOpen && !oemManager.isDndPolicyGranted()
+            val success = if (needsAccess || needsBrightness || needsDnd) false else {
+                routineRunner.run(rule, desiredState, "Manual Shortcut")
             }
-            routineRunner.run(rule, desiredState, "Manual Shortcut")
+            val message = when {
+                needsAccess -> if (arabic) "فعّل إذن إمكانية الوصول لتشغيل VPN." else "Enable Accessibility to run the VPN action."
+                needsBrightness -> if (arabic) "امنح إذن تعديل إعدادات النظام لتغيير السطوع." else "Allow modifying system settings to change brightness."
+                needsDnd -> if (arabic) "امنح إذن عدم الإزعاج لتشغيل الروتين." else "Allow Do Not Disturb access to run this routine."
+                !success -> if (arabic) "تعذّر إكمال «${rule.ruleName}». راجع سجل التنفيذ." else "Could not complete ${rule.ruleName}. Check the execution log."
+                desiredState == VpnDesiredState.DISCONNECT -> if (arabic) "تم إيقاف «${rule.ruleName}»." else "${rule.ruleName} stopped."
+                else -> if (arabic) "تم تشغيل «${rule.ruleName}»." else "${rule.ruleName} ran."
+            }
+            preferencesRepository.setLastActionSummary(message)
+            return ManualRunResult(message, needsAccess || needsBrightness || needsDnd, success)
+        } finally {
+            if (routineRunner.hasSnapshot(rule.id)) _restorableRuleId.value = rule.id
+            else if (_restorableRuleId.value == rule.id) _restorableRuleId.value = null
+            _runningRuleId.value = null
         }
     }
 
@@ -369,8 +422,8 @@ class DashboardViewModel @Inject constructor(
         return oemManager.fixPermissionByReasonCode(reasonCode)
     }
 
-    fun pinShortcut(rule: AutomationRule, isArabic: Boolean): Boolean {
-        return PinnedShortcutHelper.pinRuleToHomeScreen(appContext, rule, isArabic)
+    fun pinShortcut(rule: AutomationRule): Boolean {
+        return PinnedShortcutHelper.pinRuleToHomeScreen(appContext, rule)
     }
 
     fun resolveAppLabel(pkg: String): String {
@@ -455,7 +508,6 @@ class DashboardViewModel @Inject constructor(
                             action = interpretation.ruleAction,
                             transcript = transcript,
                             isArabic = isArabic,
-                            assistantMessage = interpretation.assistantMessage,
                             onAccessibilityNeeded = onAccessibilityNeeded
                         )
                     }
@@ -545,61 +597,32 @@ class DashboardViewModel @Inject constructor(
         action: VoiceRuleAction,
         transcript: String,
         isArabic: Boolean,
-        assistantMessage: String,
         onAccessibilityNeeded: () -> Unit
     ) {
-        when (action) {
-            VoiceRuleAction.ENABLE -> {
-                ruleRepository.setRuleEnabled(rule.id, true)
-                logRepository.log(rule.ruleName, "Voice Enable", ExecutionStatus.SUCCESS, transcript)
-            }
-            VoiceRuleAction.DISABLE -> {
-                ruleRepository.setRuleEnabled(rule.id, false)
-                logRepository.log(rule.ruleName, "Voice Disable", ExecutionStatus.SUCCESS, transcript)
-            }
-            VoiceRuleAction.TOGGLE -> {
-                val nextEnabled = !rule.isEnabled
-                ruleRepository.setRuleEnabled(rule.id, nextEnabled)
-                if (nextEnabled) {
-                    testRuleExecution(rule, VpnDesiredState.CONNECT, onAccessibilityNeeded)
-                } else {
-                    testRuleExecution(rule, VpnDesiredState.DISCONNECT, onAccessibilityNeeded)
-                }
-            }
-            VoiceRuleAction.CONNECT -> {
-                if (!rule.isEnabled) {
-                    ruleRepository.setRuleEnabled(rule.id, true)
-                }
-                if (rule.vpnAppPackage.isNotBlank() && AppMonitorAccessibilityService.ServiceRef.current == null) {
-                    logRepository.log(
-                        workflowName = rule.ruleName,
-                        actionType = "Voice Connect",
-                        status = ExecutionStatus.FAILED,
-                        detailMessage = "Accessibility service disabled for voice trigger.",
-                        failedReasonCode = FailedReasonCode.ACCESSIBILITY_OFF
-                    )
-                    _homeVoiceState.value = HomeVoiceUiState.Error(
-                        message = if (isArabic) "خدمة إمكانية الوصول مطلوبة لتشغيل الـ VPN." else "Accessibility Service is needed to toggle VPN.",
-                        transcript = transcript
-                    )
-                    onAccessibilityNeeded()
-                    return
-                }
-                testRuleExecution(rule, VpnDesiredState.CONNECT, onAccessibilityNeeded)
-            }
-            VoiceRuleAction.DISCONNECT -> {
-                testRuleExecution(rule, VpnDesiredState.DISCONNECT, onAccessibilityNeeded)
-            }
+        val executeState = when (action) {
+            VoiceRuleAction.CONNECT -> VpnDesiredState.CONNECT
+            VoiceRuleAction.DISCONNECT -> VpnDesiredState.DISCONNECT
+            else -> null
         }
-
-        val summary = assistantMessage.ifBlank {
-            if (isArabic) "تم تنفيذ (${action.name}) على اختصار: ${rule.ruleName}"
-            else "Executed ${action.name} on shortcut: ${rule.ruleName}"
+        if (executeState != null) {
+            val (message, canFix, succeeded) = executeManualRule(rule, executeState, isArabic)
+            if (canFix) onAccessibilityNeeded()
+            _homeVoiceState.value = if (succeeded) {
+                HomeVoiceUiState.Success(transcript, message)
+            } else {
+                HomeVoiceUiState.Error(message, transcript)
+            }
+            return
         }
-        _homeVoiceState.value = HomeVoiceUiState.Success(
-            transcript = transcript,
-            summary = summary
-        )
+        val enabled = action == VoiceRuleAction.ENABLE ||
+            (action == VoiceRuleAction.TOGGLE && !rule.isEnabled)
+        ruleRepository.setRuleEnabled(rule.id, enabled)
+        val summary = if (enabled) {
+            if (isArabic) "تم تفعيل «${rule.ruleName}»." else "${rule.ruleName} enabled."
+        } else {
+            if (isArabic) "تم تعطيل «${rule.ruleName}»." else "${rule.ruleName} disabled."
+        }
+        _homeVoiceState.value = HomeVoiceUiState.Success(transcript, summary)
     }
 
     override fun onCleared() {

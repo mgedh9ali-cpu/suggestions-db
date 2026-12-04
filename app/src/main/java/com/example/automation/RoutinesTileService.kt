@@ -8,6 +8,10 @@ import android.service.quicksettings.TileService
 import com.example.MainActivity
 
 class RoutinesTileService : TileService() {
+    companion object {
+        const val ACTION_OPEN_ROUTINES = "com.example.action.OPEN_ROUTINES"
+    }
+
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
@@ -23,7 +27,10 @@ class RoutinesTileService : TileService() {
 
     @Suppress("DEPRECATION")
     private fun openRoutines() {
-        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_OPEN_ROUTINES
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
         } else {

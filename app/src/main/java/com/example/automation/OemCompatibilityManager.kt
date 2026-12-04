@@ -141,6 +141,13 @@ class OemCompatibilityManager(private val context: Context) {
         return launchIntentSafe(intent)
     }
 
+    fun openAppNotificationSettings(): Boolean {
+        if (Build.VERSION.SDK_INT >= 26 && launchIntentSafe(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            )) return true
+        return launchIntentSafe(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+    }
+
     fun openNotificationListenerSettings(): Boolean {
         return launchIntentSafe(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }

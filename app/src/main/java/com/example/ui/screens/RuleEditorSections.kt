@@ -192,6 +192,7 @@ internal fun AutoRestoreAndBubbleCards(
     targetMediaVolumePercent: Int,
     enableDndOnOpen: Boolean,
     toggleFlashlightOnOpen: Boolean,
+    supportsFloatingBubble: Boolean,
     showFloatingBubble: Boolean,
     floatingQuickReplyText: String,
     onAutoRestoreChange: (Boolean) -> Unit,
@@ -254,26 +255,28 @@ internal fun AutoRestoreAndBubbleCards(
         }
     }
 
-    // Section 7: Contextual Floating Bubble
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    if (supportsFloatingBubble) {
+        // Section 7: Contextual Floating Bubble
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(strings.floatingBubbleSection, style = MaterialTheme.typography.titleMedium)
-            ToggleRow(strings.showFloatingBubbleToggle, showFloatingBubble, onShowFloatingBubbleChange)
-            if (showFloatingBubble) {
-                OutlinedTextField(
-                    value = floatingQuickReplyText,
-                    onValueChange = onQuickReplyTextChange,
-                    label = { Text(strings.quickReplyLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(strings.floatingBubbleSection, style = MaterialTheme.typography.titleMedium)
+                ToggleRow(strings.showFloatingBubbleToggle, showFloatingBubble, onShowFloatingBubbleChange)
+                if (showFloatingBubble) {
+                    OutlinedTextField(
+                        value = floatingQuickReplyText,
+                        onValueChange = onQuickReplyTextChange,
+                        label = { Text(strings.quickReplyLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

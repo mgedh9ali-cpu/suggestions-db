@@ -60,7 +60,7 @@ class StateSnapshotManager(
                         Settings.System.SCREEN_BRIGHTNESS_MODE,
                         Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
                     ))
-                    val target255 = ((rule.targetBrightnessPercent!!.coerceIn(5, 100) / 100f) * 255f)
+                    val target255 = ((rule.targetBrightnessPercent.coerceIn(5, 100) / 100f) * 255f)
                         .roundToInt().coerceIn(10, 255)
                     check(Settings.System.putInt(
                         context.contentResolver,
@@ -132,7 +132,7 @@ class StateSnapshotManager(
                 runCatching {
                     prevVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
                     val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val targetVol = ((rule.targetMediaVolumePercent!!.coerceIn(0, 100) / 100f) * maxVol)
+                    val targetVol = ((rule.targetMediaVolumePercent.coerceIn(0, 100) / 100f) * maxVol)
                         .roundToInt().coerceIn(0, maxVol)
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
                     logRepository?.log(
@@ -161,52 +161,41 @@ class StateSnapshotManager(
         return succeeded
     }
 
-    suspend fun restoreSnapshotIfPresent(ruleId: Long) {
-        val snap = activeSnapshot ?: return
-        if (snap.ruleId != ruleId) return
-        activeSnapshot = null
+    fun hasSnapshot(ruleId: Long): Boolean = activeSnapshot?.ruleId == ruleId
 
-        // Restore brightness
-        if (snap.previousBrightness != null && Settings.System.canWrite(context)) {
-            runCatching {
+    suspend fun restoreSnapshotIfPresent(ruleId: Long): Boolean {
+        val snap = activeSnapshot?.takeIf { it.ruleId == ruleId } ?: return false
+        var restored = true
+        if (snap.previousBrightness != null) {
+            restored = runCatching {
+                check(Settings.System.canWrite(context))
+                check(Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, snap.previousBrightness))
                 snap.previousBrightnessMode?.let { mode ->
-                    Settings.System.putInt(
-                        context.contentResolver,
-                        Settings.System.SCREEN_BRIGHTNESS_MODE,
-                        mode
-                    )
+                    check(Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode))
                 }
-                Settings.System.putInt(
-                    context.contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS,
-                    snap.previousBrightness
-                )
-            }
+            }.isSuccess && restored
         }
-
-        // Restore DND
         if (snap.previousInterruptionFilter != null) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            if (nm != null && nm.isNotificationPolicyAccessGranted) {
-                runCatching {
-                    nm.setInterruptionFilter(snap.previousInterruptionFilter)
-                }
-            }
+            restored = runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                check(manager != null && manager.isNotificationPolicyAccessGranted)
+                manager.setInterruptionFilter(snap.previousInterruptionFilter)
+            }.isSuccess && restored
         }
-
-        // Restore media volume
         if (snap.previousMediaVolume != null) {
-            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            runCatching {
-                audio?.setStreamVolume(AudioManager.STREAM_MUSIC, snap.previousMediaVolume, 0)
-            }
+            restored = runCatching {
+                val audio = context.getSystemService(AudioManager::class.java)
+                check(audio != null && !audio.isVolumeFixed)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, snap.previousMediaVolume, 0)
+            }.isSuccess && restored
         }
-
+        if (restored) activeSnapshot = null
         logRepository?.log(
             workflowName = snap.ruleName,
             actionType = "Auto-Restore State",
-            status = ExecutionStatus.RESTORED,
-            detailMessage = "Automatically reverted brightness/DND/volume back to previous state."
+            status = if (restored) ExecutionStatus.RESTORED else ExecutionStatus.FAILED,
+            detailMessage = if (restored) "Restored previous device settings." else "Some settings could not be restored. Check permissions."
         )
+        return restored
     }
 }

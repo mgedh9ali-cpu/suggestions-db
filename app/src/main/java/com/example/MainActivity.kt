@@ -1,21 +1,28 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,7 +30,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -32,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -39,7 +52,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ai.configureAppCheck
+import com.example.automation.FloatingTriggerOverlayService
+import com.example.automation.RoutinesTileService
+import com.example.automation.VpnMonitorForegroundService
+import kotlinx.coroutines.launch
 import com.example.data.local.AutomationRule
+import com.example.data.local.TriggerType
 import com.example.ui.components.VpnFlowAdaptiveScaffold
 import com.example.ui.components.buildTopLevelDestinations
 import com.example.ui.i18n.ArabicStrings
@@ -70,6 +88,27 @@ object VpnFlowRoutes {
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private data class RouteRequest(val route: String)
+    private var routeRequest by mutableStateOf<RouteRequest?>(null)
+    private var routeRequestVersion by androidx.compose.runtime.mutableIntStateOf(0)
+
+    private fun acceptShortcut(intent: Intent) {
+        val route = when {
+            intent.action == RoutinesTileService.ACTION_OPEN_ROUTINES -> VpnFlowRoutes.HOME
+            intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "vpnflow" &&
+                intent.data?.authority == "ai" -> VpnFlowRoutes.AI_STUDIO
+            else -> return
+        }
+        routeRequest = RouteRequest(route)
+        routeRequestVersion++
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        acceptShortcut(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -80,7 +119,7 @@ class MainActivity : ComponentActivity() {
         // Protect sensitive VPN & automation controls against tapjacking overlays
         window.decorView.filterTouchesWhenObscured = true
 
-        val initialDeepLinkAi = intent?.data?.host == "ai"
+        if (savedInstanceState == null) acceptShortcut(intent)
 
         setContent {
             val dashboardVm: DashboardViewModel = hiltViewModel()
@@ -104,7 +143,8 @@ class MainActivity : ComponentActivity() {
                         VpnFlowAppShell(
                             dashboardVm = dashboardVm,
                             aiVm = aiVm,
-                            openAiOnLaunch = initialDeepLinkAi
+                            requestedRoute = routeRequest?.route,
+                            routeRequestVersion = routeRequestVersion
                         )
                     }
                 }
@@ -118,11 +158,36 @@ class MainActivity : ComponentActivity() {
 private fun VpnFlowAppShell(
     dashboardVm: DashboardViewModel,
     aiVm: AiStudioViewModel,
-    openAiOnLaunch: Boolean
+    requestedRoute: String?,
+    routeRequestVersion: Int
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val navController = rememberNavController()
+    val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val unsupportedSettings = if (strings.isArabic) "تعذّر فتح هذا الإعداد على الجهاز." else "This system setting could not be opened."
+    fun showMessage(message: String, offerPermissions: Boolean = false) {
+        scope.launch {
+            snackbars.currentSnackbarData?.dismiss()
+            val result = snackbars.showSnackbar(message, actionLabel = strings.navDoctor.takeIf { offerPermissions })
+            if (result == SnackbarResult.ActionPerformed) navController.navigate(VpnFlowRoutes.DOCTOR) {
+                launchSingleTop = true
+            }
+        }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                FloatingTriggerOverlayService.hide(context)
+                dashboardVm.refreshDeviceHealth()
+                dashboardVm.retryBackgroundMonitor()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: VpnFlowRoutes.HOME
 
@@ -139,20 +204,26 @@ private fun VpnFlowAppShell(
     val analyticsSummary by dashboardVm.analyticsSummary.collectAsStateWithLifecycle()
     val homeVoiceState by dashboardVm.homeVoiceState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(openAiOnLaunch) {
-        if (openAiOnLaunch) {
-            navController.navigate(VpnFlowRoutes.AI_STUDIO) {
-                launchSingleTop = true
-            }
-        }
+    val runningRuleId by dashboardVm.runningRuleId.collectAsStateWithLifecycle()
+    val restorableRuleId by dashboardVm.restorableRuleId.collectAsStateWithLifecycle()
+    var appearanceMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(routeRequestVersion) {
+        if (requestedRoute == VpnFlowRoutes.HOME) navController.popBackStack(VpnFlowRoutes.HOME, false)
+        else if (requestedRoute != null) navController.navigate(requestedRoute) { launchSingleTop = true }
     }
 
     val isTopLevelRoute = currentRoute == VpnFlowRoutes.HOME ||
         currentRoute == VpnFlowRoutes.AI_STUDIO ||
         currentRoute == VpnFlowRoutes.DOCTOR
 
-    val needsDoctorAttention = !deviceHealth.isAccessibilityEnabled ||
-        !deviceHealth.isIgnoringBatteryOptimization
+    val needsDoctorAttention = prefs.masterAutomationEnabled && rules.any {
+        it.isEnabled && (
+            ((it.triggerType == TriggerType.APP_OPEN_CLOSE.key || it.vpnAppPackage.isNotBlank()) &&
+                !deviceHealth.isAccessibilityEnabled) ||
+                (VpnMonitorForegroundService.needsBackgroundMonitor(it) && !deviceHealth.isIgnoringBatteryOptimization)
+        )
+    }
     val topLevelDestinations = remember(strings, needsDoctorAttention) {
         buildTopLevelDestinations(
             strings = strings,
@@ -185,33 +256,40 @@ private fun VpnFlowAppShell(
                         )
                     },
                     actions = {
-                        TextButton(
-                            onClick = dashboardVm::toggleLanguage,
-                            modifier = Modifier.testTag("language_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Translate,
-                                contentDescription = strings.languageToggleLabel
-                            )
-                            Text(
-                                text = " ${strings.languageToggleLabel}",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                        Box {
+                            IconButton(onClick = { appearanceMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = if (strings.isArabic) "المظهر واللغة" else "Appearance and language")
+                            }
+                            DropdownMenu(expanded = appearanceMenu, onDismissRequest = { appearanceMenu = false }) {
+                                listOf(
+                                    null to if (strings.isArabic) "مظهر النظام" else "System theme",
+                                    false to if (strings.isArabic) "مظهر فاتح" else "Light theme",
+                                    true to if (strings.isArabic) "مظهر داكن" else "Dark theme"
+                                ).forEach { (dark, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (prefs.darkThemeOverride == dark) "✓  $label" else label) },
+                                        onClick = {
+                                            appearanceMenu = false
+                                            dashboardVm.setDarkThemeOverride(dark)
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(strings.languageToggleLabel) },
+                                    modifier = Modifier.testTag("language_toggle_button"),
+                                    leadingIcon = { Icon(Icons.Default.Translate, contentDescription = null) },
+                                    onClick = {
+                                        appearanceMenu = false
+                                        dashboardVm.toggleLanguage()
+                                    }
+                                )
+                            }
                         }
                     }
                 )
             }
         },
-        floatingActionButton = {
-            if (currentRoute == VpnFlowRoutes.HOME) {
-                FloatingActionButton(
-                    onClick = { navController.navigate(VpnFlowRoutes.ruleEditor()) },
-                    modifier = Modifier.testTag("fab_new_rule")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = strings.newRuleButton)
-                }
-            }
-        }
+        snackbarHost = { SnackbarHost(snackbars) }
     ) {
         NavHost(
             navController = navController,
@@ -225,8 +303,8 @@ private fun VpnFlowAppShell(
                                 lastActionSummary = prefs.lastActionSummary,
                                 engineStatus = engineStatus,
                                 deviceHealth = deviceHealth,
-                                batteryTelemetry = batteryTelemetry,
-                                analyticsSummary = analyticsSummary,
+                                runningRuleId = runningRuleId,
+                                restorableRuleId = restorableRuleId,
                                 voiceState = homeVoiceState,
                                 resolveAppLabel = dashboardVm::resolveAppLabel,
                                 onToggleMaster = dashboardVm::toggleMasterAutomation,
@@ -235,17 +313,16 @@ private fun VpnFlowAppShell(
                                 onDeleteRule = dashboardVm::deleteRule,
                                 onBulkDeleteRules = dashboardVm::deleteRulesByIds,
                                 onTestRule = { rule, state ->
-                                    dashboardVm.testRuleExecution(rule, state) {
-                                        Toast.makeText(
-                                            context,
-                                            strings.accessibilityInactive,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        navController.navigate(VpnFlowRoutes.DOCTOR)
-                                    }
+                                    dashboardVm.testRuleExecution(rule, state, ::showMessage)
                                 },
                                 onPinShortcut = { rule ->
-                                    dashboardVm.pinShortcut(rule, prefs.isArabic)
+                                    val accepted = dashboardVm.pinShortcut(rule)
+                                    val message = if (accepted) {
+                                        if (strings.isArabic) "تم إرسال طلب التثبيت للشاشة الرئيسية." else "Pin request sent to the home screen."
+                                    } else {
+                                        if (strings.isArabic) "تعذّر تثبيت الاختصار من تطبيق الشاشة الرئيسية." else "The launcher could not pin this shortcut."
+                                    }
+                                    showMessage(message)
                                 },
                                 onCreateRule = { navController.navigate(VpnFlowRoutes.ruleEditor()) },
                                 onOpenAiCreator = { navController.navigate(VpnFlowRoutes.AI_STUDIO) },
@@ -261,12 +338,8 @@ private fun VpnFlowAppShell(
                                     dashboardVm.stopAndExecuteHomeVoiceCommand(
                                         isArabic = prefs.isArabic,
                                         onAccessibilityNeeded = {
-                                            Toast.makeText(
-                                                context,
-                                                strings.voiceCommandAccessibilityNeeded,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            navController.navigate(VpnFlowRoutes.DOCTOR)
+                                            val message = if (strings.isArabic) "راجع أذونات الروتين." else "Review the routine permissions."
+                                            showMessage(message, true)
                                         }
                                     )
                                 },
@@ -290,7 +363,7 @@ private fun VpnFlowAppShell(
                                 onDeleteNotificationRule = dashboardVm::deleteNotificationRule,
                                 onClearLogs = dashboardVm::clearExecutionLogs,
                                 onFixPermission = { reason ->
-                                    dashboardVm.fixPermission(reason)
+                                    if (!dashboardVm.fixPermission(reason)) showMessage(unsupportedSettings)
                                 },
                                 onBack = { navController.popBackStack() }
                             )
@@ -323,7 +396,7 @@ private fun VpnFlowAppShell(
                                 telemetry = batteryTelemetry,
                                 onRefresh = dashboardVm::refreshBatteryTelemetry,
                                 onExecuteAction = { action ->
-                                    dashboardVm.executeBatteryAction(action)
+                                    if (!dashboardVm.executeBatteryAction(action)) showMessage(unsupportedSettings)
                                 },
                                 onBack = { navController.popBackStack() }
                             )
@@ -352,10 +425,23 @@ private fun VpnFlowAppShell(
                         ) { entry ->
                             val ruleId = entry.arguments?.getLong("ruleId") ?: -1L
                             var loadedRule by remember(ruleId) { mutableStateOf<AutomationRule?>(null) }
+                            var isLoadingRule by remember(ruleId) { mutableStateOf(ruleId > 0L) }
                             LaunchedEffect(ruleId) {
-                                loadedRule = if (ruleId > 0L) dashboardVm.getRuleById(ruleId) else null
+                                if (ruleId > 0L) {
+                                    loadedRule = dashboardVm.getRuleById(ruleId)
+                                    if (loadedRule == null) {
+                                        navController.popBackStack()
+                                        showMessage(if (strings.isArabic) "هذا الروتين لم يعد موجودًا." else "This routine no longer exists.")
+                                    } else isLoadingRule = false
+                                }
                             }
 
+                            if (isLoadingRule) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                                return@composable
+                            }
                             RuleEditorScreen(
                                 existingRule = loadedRule,
                                 installedApps = installedApps,
@@ -363,6 +449,7 @@ private fun VpnFlowAppShell(
                                 onSave = { rule ->
                                     dashboardVm.saveRule(rule) {
                                         navController.popBackStack()
+                                        showMessage(if (strings.isArabic) "تم حفظ الروتين." else "Routine saved.")
                                     }
                                 },
                                 onBack = { navController.popBackStack() }

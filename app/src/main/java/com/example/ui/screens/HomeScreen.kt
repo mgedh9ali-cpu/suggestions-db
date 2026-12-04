@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,17 +30,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoMode
 import androidx.compose.material.icons.filled.BatterySaver
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -55,22 +47,14 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.RemoveRedEye
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -78,6 +62,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,35 +85,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.automation.DeviceHealthStatus
 import com.example.automation.EngineStatusSnapshot
-import com.example.automation.SystemBatteryTelemetry
 import com.example.automation.VpnDesiredState
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
-import com.example.data.local.VpnExecutionStrategy
 import com.example.data.share.RuleBackupCrypto
 import com.example.data.share.WorkflowShareManager
 import com.example.domain.usecase.RuleFilterCategory
-import com.example.domain.usecase.VpnFlowAnalyticsSummary
 import com.example.domain.usecase.filterAutomationRules
-import com.example.ui.components.SkeletonRuleCard
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.StatusConnected
-import com.example.ui.theme.StatusInactive
-import com.example.ui.theme.StatusWarning
 import com.example.ui.util.rememberVpnHaptics
 import com.example.ui.viewmodel.HomeVoiceUiState
 import kotlinx.coroutines.Dispatchers
@@ -142,8 +118,8 @@ fun HomeScreen(
     lastActionSummary: String,
     engineStatus: EngineStatusSnapshot,
     deviceHealth: DeviceHealthStatus,
-    batteryTelemetry: SystemBatteryTelemetry,
-    analyticsSummary: VpnFlowAnalyticsSummary = VpnFlowAnalyticsSummary(),
+    runningRuleId: Long?,
+    restorableRuleId: Long?,
     voiceState: HomeVoiceUiState,
     resolveAppLabel: (String) -> String,
     onToggleMaster: (Boolean) -> Unit,
@@ -177,13 +153,23 @@ fun HomeScreen(
     val filteredRules by remember(rules, selectedFilter) {
         derivedStateOf { filterAutomationRules(rules, selectedFilter) }
     }
-    val needsDoctor = !deviceHealth.isAccessibilityEnabled || !deviceHealth.isIgnoringBatteryOptimization
+    val needsAppAccess = rules.any {
+        it.isEnabled && (it.triggerType == TriggerType.APP_OPEN_CLOSE.key || it.vpnAppPackage.isNotBlank())
+    } && !deviceHealth.isAccessibilityEnabled
+    val needsBackgroundAccess = rules.any {
+        it.isEnabled && it.triggerType in setOf(
+            TriggerType.WIFI_CONNECTED.key, TriggerType.POWER_CONNECTED.key, TriggerType.SCHEDULED_TIME.key
+        )
+    } && !deviceHealth.isIgnoringBatteryOptimization
+    val needsDoctor = masterEnabled && (needsAppAccess || needsBackgroundAccess)
 
     var shareDialogRule by remember { mutableStateOf<AutomationRule?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     var showPanicConfirmDialog by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<AutomationRule?>(null) }
 
     LaunchedEffect(rules) {
         val currentIds = rules.map { it.id }.toSet()
@@ -207,7 +193,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // 1. Hero Master Engine Card
@@ -216,9 +202,7 @@ fun HomeScreen(
                     masterEnabled = masterEnabled,
                     activeCount = activeCount,
                     engineStatus = engineStatus,
-                    deviceHealth = deviceHealth,
                     lastActionSummary = lastActionSummary,
-                    resolveAppLabel = resolveAppLabel,
                     onToggleMaster = { enabled ->
                         haptics.click()
                         onToggleMaster(enabled)
@@ -226,185 +210,76 @@ fun HomeScreen(
                 )
             }
 
-            // 2. Device Health Alert Banner if Accessibility or Battery Opt needs attention
-            item(key = "doctor_banner", contentType = "doctor_banner") {
-                AnimatedVisibility(visible = needsDoctor) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        ),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WarningAmber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (!deviceHealth.isAccessibilityEnabled) {
-                                        strings.accessibilityInactive
-                                    } else {
-                                        strings.checkBatteryTitle
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Text(
-                                    text = "${deviceHealth.manufacturer} • ${deviceHealth.model}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = onOpenDoctor,
-                                modifier = Modifier.testTag("fix_permissions_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.HealthAndSafety,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.fixPermissionsNow)
-                            }
-                        }
+            if (needsDoctor) {
+                item(key = "doctor_banner") {
+                    TextButton(onClick = onOpenDoctor, modifier = Modifier.testTag("fix_permissions_button")) {
+                        Icon(Icons.Default.HealthAndSafety, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (needsAppAccess) strings.checkAccessibilityTitle else strings.checkBatteryTitle)
                     }
                 }
             }
 
-            // 3. Section Header + Quick CTAs (Templates/Logs, Analytics, Panic Mode, AI Builder, New Shortcut)
-            item(key = "rules_header", contentType = "rules_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "rules_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = strings.rulesSectionTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.weight(1f)
                         )
-                        FilledTonalButton(
-                            onClick = onOpenTemplatesAndLogs,
-                            modifier = Modifier.testTag("open_templates_logs_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.templatesAndLogsButton, maxLines = 1)
+                        Box {
+                            IconButton(onClick = { showTools = true }, modifier = Modifier.testTag("routine_tools")) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = if (strings.isArabic) "أدوات الروتينات" else "Routine tools"
+                                )
+                            }
+                            DropdownMenu(expanded = showTools, onDismissRequest = { showTools = false }) {
+                                RoutineMenuItem(strings.templatesAndLogsButton, Icons.Default.History) {
+                                    showTools = false
+                                    onOpenTemplatesAndLogs()
+                                }
+                                RoutineMenuItem(strings.batteryDoctorButton, Icons.Default.BatterySaver) {
+                                    showTools = false
+                                    onOpenBatteryDoctor()
+                                }
+                                RoutineMenuItem(strings.analyticsButton, Icons.Default.Analytics) {
+                                    showTools = false
+                                    onOpenAnalytics()
+                                }
+                                RoutineMenuItem(strings.aiCreateShort, Icons.Default.AutoAwesome) {
+                                    showTools = false
+                                    onOpenAiCreator()
+                                }
+                                if (rules.isNotEmpty()) {
+                                    RoutineMenuItem(if (isSelectionMode) strings.cancel else strings.bulkSelectButton, Icons.Default.Checklist) {
+                                        showTools = false
+                                        isSelectionMode = !isSelectionMode
+                                        selectedRuleIds = emptySet()
+                                    }
+                                }
+                                RoutineMenuItem(strings.panicModeButton, Icons.Default.WarningAmber) {
+                                    showTools = false
+                                    showPanicConfirmDialog = true
+                                }
+                            }
                         }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        HomeVoiceCommandButton(
-                            voiceState = voiceState,
-                            onStartRecording = onStartVoiceCommand,
-                            onStopAndExecute = onStopVoiceCommand
-                        )
-                        OutlinedButton(
-                            onClick = onOpenBatteryDoctor,
-                            modifier = Modifier.testTag("open_battery_doctor_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.BatterySaver,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${strings.batteryDoctorButton} (${batteryTelemetry.reliabilityScore}%)")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenAiCreator,
-                            modifier = Modifier.testTag("quick_ai_rule_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.aiCreateShort)
-                        }
-                        Button(
-                            onClick = onCreateRule,
-                            modifier = Modifier.testTag("add_rule_header_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Button(onClick = onCreateRule, modifier = Modifier.testTag("add_rule_header_button")) {
+                            Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newRuleButton)
                         }
-                        OutlinedButton(
-                            onClick = onOpenAnalytics,
-                            modifier = Modifier.testTag("open_analytics_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Analytics,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${strings.analyticsButton} (${analyticsSummary.successRatePercent}%)")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                haptics.heavy()
-                                showPanicConfirmDialog = true
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.testTag("panic_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WarningAmber,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.panicModeButton)
-                        }
-                        if (rules.isNotEmpty()) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptics.tick()
-                                    isSelectionMode = !isSelectionMode
-                                    if (!isSelectionMode) {
-                                        selectedRuleIds = emptySet()
-                                    }
-                                },
-                                modifier = Modifier.testTag("bulk_select_toggle_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Checklist,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isSelectionMode) strings.cancel else strings.bulkSelectButton)
-                            }
-                        }
                     }
+                    HomeVoiceCommandButton(
+                        voiceState = voiceState,
+                        onStartRecording = onStartVoiceCommand,
+                        onStopAndExecute = onStopVoiceCommand
+                    )
 
                     if (rules.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -437,7 +312,6 @@ fun HomeScreen(
                         voiceState = voiceState,
                         onStopAndExecute = onStopVoiceCommand,
                         onCancelRecording = onCancelVoiceCommand,
-                        onRetry = onStartVoiceCommand,
                         onDismiss = onDismissVoiceState
                     )
 
@@ -471,14 +345,14 @@ fun HomeScreen(
 
             // 4. Skeleton Loading, Empty State, Filtered Empty State, or Rules List
             if (isLoadingRules && rules.isEmpty()) {
-                items(count = 3, key = { "rule_skeleton_$it" }, contentType = { "skeleton_card" }) {
-                    SkeletonRuleCard()
+                item(key = "loading_rules") {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                    }
                 }
             } else if (rules.isEmpty()) {
                 item(key = "empty_state", contentType = "empty_state") {
                     EmptyRulesHeroCard(
-                        onCreateRule = onCreateRule,
-                        onOpenAiCreator = onOpenAiCreator,
                         onOpenTemplatesAndLogs = onOpenTemplatesAndLogs
                     )
                 }
@@ -508,6 +382,9 @@ fun HomeScreen(
                         rule = rule,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
+                        isRunning = runningRuleId == rule.id,
+                        canRun = runningRuleId == null,
+                        canStop = rule.vpnAppPackage.isNotBlank() || rule.toggleFlashlightOnOpen || restorableRuleId == rule.id,
                         resolveAppLabel = resolveAppLabel,
                         onToggleSelection = {
                             haptics.tick()
@@ -527,10 +404,7 @@ fun HomeScreen(
                             onToggleRule(rule, enabled)
                         },
                         onEdit = { onEditRule(rule.id) },
-                        onDelete = {
-                            haptics.heavy()
-                            onDeleteRule(rule)
-                        },
+                        onDelete = { pendingDelete = rule },
                         onTestConnect = {
                             haptics.click()
                             onTestRule(rule, VpnDesiredState.CONNECT)
@@ -547,7 +421,7 @@ fun HomeScreen(
                         onCopyDeepLink = {
                             haptics.tick()
                             val deepLink =
-                                "vpnflow://rule?rule_name=${Uri.encode(rule.ruleName)}&action=toggle"
+                                "vpnflow://rule?rule_id=${rule.id}&action=run"
                             val clipboard =
                                 context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("VpnFlow Rule", deepLink))
@@ -559,6 +433,22 @@ fun HomeScreen(
         }
     }
 
+    pendingDelete?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(strings.delete) },
+            text = { Text(rule.ruleName) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteRule(rule)
+                    pendingDelete = null
+                }) { Text(strings.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(strings.cancel) }
+            }
+        )
+    }
     shareDialogRule?.let { ruleToShare ->
         ShareWorkflowDialog(
             rule = ruleToShare,
@@ -599,69 +489,26 @@ private fun MasterStatusCard(
     masterEnabled: Boolean,
     activeCount: Int,
     engineStatus: EngineStatusSnapshot,
-    deviceHealth: DeviceHealthStatus,
     lastActionSummary: String,
-    resolveAppLabel: (String) -> String,
     onToggleMaster: (Boolean) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-        )
-    )
-
     Card(
-        shape = MaterialTheme.shapes.large,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .background(gradient)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (masterEnabled) StatusConnected.copy(alpha = 0.22f)
-                                else StatusInactive.copy(alpha = 0.22f)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (masterEnabled) Icons.Default.Shield else Icons.Default.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = if (masterEnabled) StatusConnected else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = strings.masterSwitchTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = if (masterEnabled) strings.masterSwitchActive else strings.masterSwitchPaused,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
-                        )
-                    }
+                Icon(Icons.Default.AutoMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(strings.masterSwitchTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (masterEnabled) strings.activeRulesCount(activeCount) else strings.masterSwitchPaused,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 Switch(
                     checked = masterEnabled,
@@ -669,169 +516,37 @@ private fun MasterStatusCard(
                     modifier = Modifier.testTag("master_automation_switch")
                 )
             }
-
-            // Status Pills Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatusPill(
-                    text = strings.activeRulesCount(activeCount),
-                    isHealthy = activeCount > 0,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusPill(
-                    text = if (deviceHealth.isAccessibilityEnabled) {
-                        strings.accessibilityActive
-                    } else {
-                        strings.accessibilityInactive
-                    },
-                    isHealthy = deviceHealth.isAccessibilityEnabled,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Live Telemetry Strip
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val fgPkg = engineStatus.currentForegroundPackage
-                    val fgText = if (fgPkg.isNotBlank()) resolveAppLabel(fgPkg) else "—"
-                    Text(
-                        text = "${strings.currentForegroundApp}: $fgText",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val lastMsg = engineStatus.lastEventMessage.ifBlank { lastActionSummary }
-                    Text(
-                        text = "${strings.lastAutomationEvent}: ${lastMsg.ifBlank { strings.noEventsYet }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            val lastEvent = lastActionSummary.ifBlank { engineStatus.lastEventMessage }
+            if (lastEvent.isNotBlank()) {
+                Text(lastEvent, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
 @Composable
-private fun StatusPill(
-    text: String,
-    isHealthy: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val dotColor = if (isHealthy) StatusConnected else StatusWarning
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun EmptyRulesHeroCard(
-    onCreateRule: () -> Unit,
-    onOpenAiCreator: () -> Unit,
-    onOpenTemplatesAndLogs: () -> Unit
-) {
+private fun EmptyRulesHeroCard(onOpenTemplatesAndLogs: () -> Unit) {
     val strings = LocalAppStrings.current
     Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(id = R.drawable.img_automation_hero),
-                contentDescription = strings.emptyRulesTitle,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (strings.isArabic) "ما عندك روتينات بعد" else "No routines yet", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (strings.isArabic) "أنشئ روتينًا أو اختر قالبًا جاهزًا." else "Create a routine or choose a ready-made template.",
+                style = MaterialTheme.typography.bodyMedium
             )
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = strings.emptyRulesTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = strings.emptyRulesSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onOpenAiCreator,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("empty_ai_create_button")
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.aiCreateShort, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onCreateRule,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("empty_manual_create_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.newRuleButton, maxLines = 1)
-                    }
-                }
-                FilledTonalButton(
-                    onClick = onOpenTemplatesAndLogs,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("empty_templates_button")
-                ) {
-                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.templatesGalleryTitle, maxLines = 1)
-                }
+            TextButton(onClick = onOpenTemplatesAndLogs, modifier = Modifier.testTag("empty_templates_button")) {
+                Text(strings.templatesGalleryTitle)
             }
         }
     }
+}
+
+@Composable
+private fun RoutineMenuItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, contentDescription = null) }, onClick = onClick)
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -840,6 +555,9 @@ private fun AutomationRuleCard(
     rule: AutomationRule,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isRunning: Boolean,
+    canRun: Boolean,
+    canStop: Boolean,
     resolveAppLabel: (String) -> String,
     onToggleSelection: () -> Unit,
     onEnterSelectionMode: () -> Unit,
@@ -854,23 +572,21 @@ private fun AutomationRuleCard(
 ) {
     val strings = LocalAppStrings.current
     val triggerType = TriggerType.fromKey(rule.triggerType)
-    val canDoubleTapToRun = !isSelectionMode && rule.isEnabled && triggerType == TriggerType.MANUAL_SHORTCUT
-    val hasAutoRestoreSettings = rule.autoRestoreState && (
-        rule.targetBrightnessPercent != null ||
-            rule.enableDndOnOpen ||
-            rule.targetMediaVolumePercent != null ||
-            rule.toggleFlashlightOnOpen
-        )
-    val borderColor = when {
-        isSelectionMode && isSelected -> MaterialTheme.colorScheme.primary
-        rule.isEnabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    val canRunNow = rule.vpnAppPackage.isNotBlank() || rule.toggleFlashlightOnOpen || rule.enableDndOnOpen ||
+        rule.targetBrightnessPercent != null || rule.targetMediaVolumePercent != null
+    val canDoubleTapToRun = canRunNow && canRun && !isSelectionMode && rule.isEnabled &&
+        triggerType == TriggerType.MANUAL_SHORTCUT
+    var showActions by remember { mutableStateOf(false) }
+    val triggerLabel = when (triggerType) {
+        TriggerType.WIFI_CONNECTED -> strings.triggerWifiConnected
+        TriggerType.POWER_CONNECTED -> if (strings.isArabic) "عند توصيل الشاحن" else "When charger connects"
+        TriggerType.SCHEDULED_TIME -> "%02d:%02d".format(rule.scheduledHour, rule.scheduledMinute)
+        TriggerType.APP_OPEN_CLOSE -> rule.targetAppPackages.joinToString(", ") { resolveAppLabel(it) }
+            .ifBlank { strings.triggerAppOpenClose }
+        TriggerType.MANUAL_SHORTCUT -> strings.triggerManualShortcut
     }
-    val containerColor = if (isSelectionMode && isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
-    }
+    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
 
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -885,9 +601,7 @@ private fun AutomationRuleCard(
             .clip(MaterialTheme.shapes.medium)
             .combinedClickable(
                 onClick = {
-                    if (isSelectionMode) {
-                        onToggleSelection()
-                    }
+                    if (isSelectionMode) onToggleSelection() else onEdit()
                 },
                 onDoubleClick = if (canDoubleTapToRun) onTestConnect else null,
                 onLongClick = {
@@ -916,49 +630,19 @@ private fun AutomationRuleCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (rule.vpnAppPackage.isNotBlank()) {
-                            Icon(
-                                imageVector = Icons.Default.VpnKey,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = rule.vpnAppLabel.ifBlank { resolveAppLabel(rule.vpnAppPackage) },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.AutoMode,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        if (rule.targetAppPackages.isNotEmpty()) {
-                            if (rule.vpnAppPackage.isNotBlank()) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                text = rule.targetAppPackages.joinToString(", ") { resolveAppLabel(it) },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    Text(
+                        text = triggerLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    rule.vpnAppLabel.takeIf { rule.vpnAppPackage.isNotBlank() }?.let {
+                        Text(
+                            it.ifBlank { resolveAppLabel(rule.vpnAppPackage) },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
                 if (isSelectionMode) {
@@ -976,181 +660,40 @@ private fun AutomationRuleCard(
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                when (triggerType) {
-                    TriggerType.WIFI_CONNECTED -> {
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(strings.triggerWifiConnected, style = MaterialTheme.typography.labelSmall) },
-                            leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    TriggerType.POWER_CONNECTED -> {
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(if (strings.isArabic) "توصيل الشاحن" else "Charger connected") },
-                            leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) }
-                        )
-                    }
-                    TriggerType.SCHEDULED_TIME -> {
-                        AssistChip(
-                            onClick = {},
-                            label = {
-                                Text(
-                                    "%02d:%02d".format(rule.scheduledHour, rule.scheduledMinute),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    TriggerType.MANUAL_SHORTCUT -> {
-                        AssistChip(
-                            onClick = {},
-                            label = {
-                                val label = if (canDoubleTapToRun) {
-                                    if (strings.isArabic) "نقرتان للتشغيل" else "Double-tap to run"
-                                } else strings.triggerManualShortcut
-                                Text(label, style = MaterialTheme.typography.labelSmall)
-                            },
-                            leadingIcon = { Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    TriggerType.APP_OPEN_CLOSE -> Unit
-                }
-                if (rule.connectOnOpen && rule.vpnAppPackage.isNotBlank()) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(strings.connectOnOpen, style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
-                }
-                if (rule.disconnectOnClose && rule.vpnAppPackage.isNotBlank()) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(strings.delayLabel(rule.delayMs), style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-                if (rule.strategy == VpnExecutionStrategy.GEMINI_VISION_CLICK && rule.vpnAppPackage.isNotBlank()) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text("Gemini Vision", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(Icons.Default.RemoveRedEye, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
-                }
-                if (hasAutoRestoreSettings) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(if (strings.isArabic) "وضع عكسي" else "Auto-Restore", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(Icons.Default.AutoMode, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
-                }
-                if (rule.showFloatingBubble) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(if (strings.isArabic) "زر عائم" else "Bubble", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(Icons.Default.BubbleChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
-                }
-                if (rule.recordedTapX != null && rule.recordedTapY != null) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text("Tap (${(rule.recordedTapX * 100).toInt()}%, ${(rule.recordedTapY * 100).toInt()}%)", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
-                }
-            }
-
-            // Action Controls (hidden while selecting multiple rules)
-            AnimatedVisibility(visible = !isSelectionMode) {
-                FlowRow(
+            if (!isSelectionMode) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canRunNow) {
                         FilledTonalButton(
                             onClick = onTestConnect,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            enabled = canRun,
                             modifier = Modifier.testTag("test_connect_${rule.id}")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.testConnect, style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onTestDisconnect,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("test_disconnect_${rule.id}")
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.testDisconnect, style = MaterialTheme.typography.labelMedium)
+                            if (isRunning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isRunning && strings.isArabic) "جارٍ التنفيذ" else if (isRunning) "Running" else strings.testConnect)
                         }
                     }
-                    Row {
-                        IconButton(
-                            onClick = onPinShortcut,
-                            modifier = Modifier.testTag("pin_shortcut_${rule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PushPin,
-                                contentDescription = strings.pinShortcut,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                    if (canStop) {
+                        TextButton(onClick = onTestDisconnect, enabled = canRun, modifier = Modifier.testTag("test_disconnect_${rule.id}")) {
+                            Text(strings.testDisconnect)
                         }
-                        IconButton(
-                            onClick = onShareWorkflow,
-                            modifier = Modifier.testTag("share_workflow_${rule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.QrCode2,
-                                contentDescription = strings.shareWorkflow,
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        IconButton(onClick = { showActions = true }, modifier = Modifier.testTag("rule_menu_${rule.id}")) {
+                            Icon(Icons.Default.MoreVert, contentDescription = if (strings.isArabic) "خيارات الروتين" else "Routine options")
                         }
-                        IconButton(
-                            onClick = onCopyDeepLink,
-                            modifier = Modifier.testTag("copy_deeplink_${rule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Link,
-                                contentDescription = strings.copyDeepLink,
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                        IconButton(
-                            onClick = onEdit,
-                            modifier = Modifier.testTag("edit_rule_${rule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = strings.edit,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_rule_${rule.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = strings.delete,
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                            RoutineMenuItem(strings.edit, Icons.Default.Edit) { showActions = false; onEdit() }
+                            RoutineMenuItem(strings.pinShortcut, Icons.Default.PushPin) { showActions = false; onPinShortcut() }
+                            RoutineMenuItem(strings.shareWorkflow, Icons.Default.QrCode2) { showActions = false; onShareWorkflow() }
+                            RoutineMenuItem(strings.copyDeepLink, Icons.Default.Link) { showActions = false; onCopyDeepLink() }
+                            RoutineMenuItem(strings.delete, Icons.Default.DeleteOutline) { showActions = false; onDelete() }
                         }
                     }
                 }
@@ -1158,6 +701,8 @@ private fun AutomationRuleCard(
         }
     }
 }
+
+
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
