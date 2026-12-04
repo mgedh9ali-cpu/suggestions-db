@@ -29,19 +29,6 @@ jobs:
       - name: Verify Gradle Wrapper version
         run: ./gradlew --version
 
-      - name: Check Android lint
-        run: |
-          if ! ./gradlew :app:lintDebug; then
-            report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
-            if [ -f "$report" ]; then
-              awk '/: Error: / || /^Lint found /' "$report"
-            fi
-            exit 1
-          fi
-
-      - name: Run Full Unit Test Suite
-        run: ./gradlew :app:testDebugUnitTest
-
       - name: Generate temporary debug keystore if missing
         run: |
           if [ ! -f debug.keystore ]; then
@@ -54,11 +41,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug
-
-      - name: Build Debug AndroidTest APK
-        run: ./gradlew :app:assembleDebugAndroidTest
+      - name: Check lint, run unit tests, and build APKs
+        run: |
+          if ! ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest; then
+            report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            if [ -f "$report" ]; then
+              awk '/: Error: / || /^Lint found /' "$report"
+            fi
+            exit 1
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

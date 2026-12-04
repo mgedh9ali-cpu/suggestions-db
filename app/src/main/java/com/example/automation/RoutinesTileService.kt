@@ -1,5 +1,6 @@
 package com.example.automation
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -25,7 +26,6 @@ class RoutinesTileService : TileService() {
         if (isLocked) unlockAndRun { openRoutines() } else openRoutines()
     }
 
-    @Suppress("DEPRECATION")
     private fun openRoutines() {
         val intent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_OPEN_ROUTINES
@@ -34,7 +34,13 @@ class RoutinesTileService : TileService() {
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
         } else {
-            startActivityAndCollapse(intent)
+            openLegacy(intent)
         }
+    }
+    // The PendingIntent overload is unavailable before API 34.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openLegacy(intent: Intent) {
+        if (Build.VERSION.SDK_INT < 34) startActivityAndCollapse(intent)
     }
 }
