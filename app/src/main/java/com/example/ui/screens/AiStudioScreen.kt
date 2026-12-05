@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +22,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
@@ -45,16 +51,20 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,8 +75,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -92,6 +107,9 @@ fun AiStudioScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    var submittedPrompt by rememberSaveable { mutableStateOf("") }
+    val shortcutListState = rememberLazyListState()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val cloudAvailable = viewModel.isGeminiConfigured
     val currentTab = if (cloudAvailable) selectedTab else 0
@@ -106,6 +124,12 @@ fun AiStudioScreen(
     val deepThinkState by viewModel.deepThinkState.collectAsStateWithLifecycle()
     val liveVoiceState by viewModel.liveVoiceState.collectAsStateWithLifecycle()
     val geminiConnection by viewModel.geminiConnection.collectAsStateWithLifecycle()
+
+    LaunchedEffect(ruleAiState, currentTab) {
+        if (currentTab == 0 && ruleAiState is RuleAiState.Loading) {
+            shortcutListState.scrollToItem(0)
+        }
+    }
 
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -131,95 +155,82 @@ fun AiStudioScreen(
     }
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (cloudAvailable) {
             PrimaryTabRow(
                 selectedTabIndex = selectedTab,
-                modifier = Modifier.widthIn(max = 720.dp)
+                containerColor = MaterialTheme.colorScheme.background,
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
             ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text(strings.aiTabRuleCreator, maxLines = 1) },
+                    text = { Text(strings.aiTabRuleCreator, maxLines = 2) },
                     icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text(strings.aiTabLiveVoice, maxLines = 1) },
+                    text = { Text(strings.aiTabLiveVoice, maxLines = 2) },
                     icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text(strings.aiTabDeepDiagnosis, maxLines = 1) },
+                    text = { Text(strings.aiTabDeepDiagnosis, maxLines = 2) },
                     icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
             }
         }
 
+        val voiceListState = rememberLazyListState()
+        val analysisListState = rememberLazyListState()
         LazyColumn(
+            state = when (currentTab) {
+                0 -> shortcutListState
+                1 -> voiceListState
+                else -> analysisListState
+            },
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .weight(1f)
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (cloudAvailable) {
-                item(key = "gemini_connection") {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = { viewModel.checkGeminiConnection(strings.isArabic) },
-                            enabled = geminiConnection != GeminiConnectionState.Checking,
-                            modifier = Modifier.testTag("gemini_connection_check")
-                        ) {
-                            Text(if (strings.isArabic) "فحص اتصال Gemini" else "Check Gemini connection")
-                        }
-                        val state = geminiConnection
-                        val message = when (state) {
-                            GeminiConnectionState.Idle -> null
-                            GeminiConnectionState.Checking -> if (strings.isArabic) "جارٍ فحص الاتصال…" else "Checking connection…"
-                            GeminiConnectionState.Ready -> if (strings.isArabic) "Gemini ردّ على اختبار النص." else "Gemini responded to the text test."
-                            is GeminiConnectionState.Error -> state.message
-                        }
-                        if (message != null) {
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (state is GeminiConnectionState.Error) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
             when (currentTab) {
                 0 -> {
-                    item(key = "rule_creator_card") {
-                        RuleCreatorTabContent(
-                            promptText = promptText,
+                    if (ruleAiState is RuleAiState.Idle) {
+                        item(key = "shortcut_start") {
+                            ShortcutStartCard(
+                                onUseExample = viewModel::updatePromptText,
+                                onOpenManualEditor = onOpenManualEditor
+                            )
+                        }
+                    } else if (submittedPrompt.isNotBlank()) {
+                        item(key = "submitted_request") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.widthIn(max = 500.dp)
+                                ) {
+                                    Text(submittedPrompt, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                                }
+                            }
+                        }
+                    }
+                    item(key = "rule_result") {
+                        RuleResult(
                             cloudAvailable = cloudAvailable,
-                            isLoadingApps = isLoadingApps,
                             vpnApps = installedApps.filter { it.isLikelyVpn },
                             onPickVpn = viewModel::selectDraftVpn,
-                            onOpenManualEditor = onOpenManualEditor,
-                            onPromptChange = viewModel::updatePromptText,
-                            isRecordingMic = isRecordingMic,
-                            isTranscribing = isTranscribing,
-                            transcriptionError = transcriptionError,
                             ruleAiState = ruleAiState,
                             isSpeakingTts = isSpeakingTts,
                             ttsError = ttsError,
-                            onToggleMic = {
-                                if (isRecordingMic) {
-                                    viewModel.stopAndTranscribe(strings.isArabic)
-                                } else {
-                                    runWithMicPermission { viewModel.startVoiceDictation() }
-                                }
-                            },
-                            onGenerate = { viewModel.generateRule(installedApps, strings.isArabic) },
                             onSaveDraft = { draft ->
                                 viewModel.saveDraftRule(draft, onRuleSaved)
                             },
@@ -229,8 +240,8 @@ fun AiStudioScreen(
                             }
                         )
                     }
-                    if (cloudAvailable) {
-                        item(key = "app_actions_card") { AppActionsGuideCard() }
+                    if (cloudAvailable && ruleAiState is RuleAiState.Idle) {
+                        item(key = "app_actions_card") { AssistantActions() }
                     }
                 }
                 1 -> {
@@ -261,257 +272,338 @@ fun AiStudioScreen(
                     }
                 }
             }
+            if (cloudAvailable) {
+                item(key = "gemini_connection") {
+                    GeminiConnectionAction(
+                        state = geminiConnection,
+                        onCheck = { viewModel.checkGeminiConnection(strings.isArabic) }
+                    )
+                }
+            }
+        }
+
+        if (currentTab == 0) {
+            ShortcutComposer(
+                prompt = promptText,
+                onPromptChange = viewModel::updatePromptText,
+                cloudAvailable = cloudAvailable,
+                recording = isRecordingMic,
+                transcribing = isTranscribing,
+                transcriptionError = transcriptionError,
+                generating = ruleAiState is RuleAiState.Loading,
+                sendEnabled = !isLoadingApps && promptText.isNotBlank() && !isRecordingMic &&
+                    !isTranscribing && ruleAiState !is RuleAiState.Loading &&
+                    (ruleAiState as? RuleAiState.Success)?.saving != true,
+                onToggleMic = {
+                    if (isRecordingMic) viewModel.stopAndTranscribe(strings.isArabic)
+                    else runWithMicPermission { viewModel.startVoiceDictation() }
+                },
+                onSend = {
+                    submittedPrompt = promptText.trim()
+                    focusManager.clearFocus()
+                    viewModel.generateRule(installedApps, strings.isArabic)
+                },
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun RuleCreatorTabContent(
-    promptText: String,
+private fun ShortcutStartCard(onUseExample: (String) -> Unit, onOpenManualEditor: () -> Unit) {
+    val strings = LocalAppStrings.current
+    val example = if (strings.isArabic) "شغّل VPN لما أفتح ChatGPT وافصله لما أطلع"
+        else "Connect VPN when I open ChatGPT and disconnect when I leave"
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.padding(12.dp).size(24.dp))
+        }
+        Text(
+            if (strings.isArabic) "شو بدك يعمل الروتين؟" else "What should your routine do?",
+            style = MaterialTheme.typography.headlineMedium
+        )
+        Text(
+            if (strings.isArabic) "اكتب اسم التطبيق ومتى بدك يتصل الـ VPN أو ينفصل."
+            else "Include the app name and when the VPN should connect or disconnect.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(onClick = { onUseExample(example) }, modifier = Modifier.fillMaxWidth()) {
+            Text(example)
+        }
+        TextButton(onClick = onOpenManualEditor) {
+            Text(if (strings.isArabic) "إنشاء يدوي" else "Create manually")
+        }
+    }
+}
+
+@Composable
+private fun ShortcutComposer(
+    prompt: String,
+    onPromptChange: (String) -> Unit,
     cloudAvailable: Boolean,
-    isLoadingApps: Boolean,
+    recording: Boolean,
+    transcribing: Boolean,
+    transcriptionError: String?,
+    generating: Boolean,
+    sendEnabled: Boolean,
+    onToggleMic: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        color = colors.surface,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, colors.outlineVariant)
+    ) {
+        Column(Modifier.padding(6.dp)) {
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = onPromptChange,
+                label = { Text(if (strings.isArabic) "اوصف الروتين" else "Describe a routine") },
+                maxLines = 4,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("ai_rule_prompt_input")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (cloudAvailable) {
+                    FilledTonalIconButton(
+                        onClick = onToggleMic,
+                        enabled = !transcribing && !generating,
+                        modifier = Modifier.size(48.dp).testTag("ai_mic_transcribe_btn")
+                    ) {
+                        Icon(
+                            if (recording) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = if (recording) strings.aiStopRecording else strings.aiMicTranscribe
+                        )
+                    }
+                }
+                val status = when {
+                    transcribing -> strings.aiTranscribing
+                    recording -> if (strings.isArabic) "جارٍ التسجيل…" else "Recording…"
+                    generating -> strings.aiGenerating
+                    else -> transcriptionError.orEmpty()
+                }
+                Text(
+                    text = status,
+                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (!transcriptionError.isNullOrBlank() && status == transcriptionError) colors.error
+                    else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                FilledIconButton(
+                    onClick = onSend,
+                    enabled = sendEnabled,
+                    modifier = Modifier.size(48.dp).testTag("ai_generate_rule_btn")
+                ) {
+                    if (generating) {
+                        CircularProgressIndicator(modifier = Modifier.size(19.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.aiGenerateRuleButton)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiConnectionAction(state: GeminiConnectionState, onCheck: () -> Unit) {
+    val strings = LocalAppStrings.current
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = onCheck,
+            enabled = state != GeminiConnectionState.Checking,
+            modifier = Modifier.testTag("gemini_connection_check")
+        ) {
+            Icon(
+                if (state == GeminiConnectionState.Ready) Icons.Default.CheckCircleOutline else Icons.Default.CloudSync,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(if (strings.isArabic) "فحص اتصال Gemini" else "Check Gemini connection")
+        }
+        val message = when (state) {
+            GeminiConnectionState.Idle -> null
+            GeminiConnectionState.Checking -> if (strings.isArabic) "جارٍ فحص الاتصال…" else "Checking connection…"
+            GeminiConnectionState.Ready -> if (strings.isArabic) "نجح اختبار Gemini." else "Gemini responded to the test."
+            is GeminiConnectionState.Error -> state.message
+        }
+        if (message != null) {
+            Text(
+                text = message,
+                modifier = Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state is GeminiConnectionState.Error) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantActions() {
+    val strings = LocalAppStrings.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(if (strings.isArabic) "الأوامر الصوتية على الجهاز" else "On-device voice commands")
+        }
+        if (expanded) AppActionsGuideCard()
+    }
+}
+
+@Composable
+private fun RuleResult(
+    cloudAvailable: Boolean,
     vpnApps: List<InstalledAppInfo>,
     onPickVpn: (InstalledAppInfo) -> Unit,
-    onOpenManualEditor: () -> Unit,
-    onPromptChange: (String) -> Unit,
-    isRecordingMic: Boolean,
-    isTranscribing: Boolean,
-    transcriptionError: String?,
     ruleAiState: RuleAiState,
     isSpeakingTts: Boolean,
     ttsError: String?,
-    onToggleMic: () -> Unit,
-    onGenerate: () -> Unit,
     onSaveDraft: (com.example.ai.GeneratedRuleDraft) -> Unit,
     onSpeak: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+    when (ruleAiState) {
+        is RuleAiState.Error -> {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = onPromptChange,
-                    label = { Text(if (cloudAvailable) strings.aiPromptLabel else if (strings.isArabic) "اوصف روتين VPN" else "Describe a VPN routine") },
-                    placeholder = {
-                        Text(if (cloudAvailable) strings.aiPromptPlaceholder else if (strings.isArabic) {
-                            "شغّل VPN لما أفتح ChatGPT وافصله لما أطلع"
-                        } else "Connect VPN when I open ChatGPT and disconnect when I leave")
-                    },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_rule_prompt_input")
+                Text(
+                    text = ruleAiState.message,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            }
+        }
+        is RuleAiState.Success -> {
+            val draft = ruleAiState.draft
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (cloudAvailable) {
-                        FilledTonalButton(
-                            onClick = onToggleMic,
-                            colors = if (isRecordingMic) {
-                                ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            strings.aiDraftPreviewTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (cloudAvailable) {
+                            OutlinedButton(
+                                onClick = {
+                                    val spokenSummary = "${draft.ruleName}. ${draft.explanation}"
+                                    onSpeak(spokenSummary)
+                                },
+                                modifier = Modifier.testTag("ai_tts_rule_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeakingTts) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            enabled = !isTranscribing,
-                            modifier = Modifier.testTag("ai_mic_transcribe_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (isRecordingMic) Icons.Default.Stop else Icons.Default.Mic,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                when {
-                                    isTranscribing -> strings.aiTranscribing
-                                    isRecordingMic -> strings.aiStopRecording
-                                    else -> strings.aiMicTranscribe
-                                }
-                            )
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isSpeakingTts) strings.aiStopAudio else strings.aiSpeakRule)
+                            }
                         }
                     }
 
+                    Text(
+                        text = draft.ruleName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (draft.explanation.isNotBlank()) {
+                        Text(draft.explanation, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text(
+                        text = "${strings.aiMatchedApps}: ${
+                            draft.matchedTargetApps.joinToString(", ") { it.label }
+                                .ifBlank { draft.unmatchedTargetHints.joinToString(", ").ifBlank { "—" } }
+                        }",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (draft.unmatchedTargetHints.isNotEmpty()) {
+                        Text(
+                            if (strings.isArabic) "تعذّر العثور على: ${draft.unmatchedTargetHints.joinToString()}"
+                            else "Apps not found: ${draft.unmatchedTargetHints.joinToString()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (vpnApps.isEmpty() && draft.selectedVpnApp == null) {
+                        Text(if (strings.isArabic) "ما ظهر تطبيق VPN مثبت. اختره من المحرّر اليدوي إذا كان مثبتًا."
+                            else "No VPN app was detected. Use the manual editor to pick one if installed.")
+                    } else {
+                        var vpnMenuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { vpnMenuOpen = true }, enabled = vpnApps.isNotEmpty() && !ruleAiState.saving) {
+                                Text(draft.selectedVpnApp?.label
+                                    ?: if (strings.isArabic) "اختر تطبيق VPN" else "Choose VPN app")
+                            }
+                            DropdownMenu(expanded = vpnMenuOpen, onDismissRequest = { vpnMenuOpen = false }) {
+                                vpnApps.forEach { app ->
+                                    DropdownMenuItem(text = { Text(app.label) }, onClick = {
+                                        vpnMenuOpen = false
+                                        onPickVpn(app)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    if (ruleAiState.saveFailed) {
+                        Text(if (strings.isArabic) "تعذّر حفظ الروتين. جرّب مرة تانية." else "Could not save the routine. Try again.")
+                    }
+                    if (!ttsError.isNullOrBlank()) {
+                        Text(ttsError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    val canSave = draft.matchedTargetApps.isNotEmpty() && draft.selectedVpnApp != null
                     Button(
-                        onClick = onGenerate,
-                        enabled = !isLoadingApps && promptText.isNotBlank() && ruleAiState !is RuleAiState.Loading &&
-                            (ruleAiState as? RuleAiState.Success)?.saving != true,
+                        onClick = { onSaveDraft(draft) },
+                        enabled = canSave && !ruleAiState.saving,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("ai_generate_rule_btn")
+                            .fillMaxWidth()
+                            .testTag("ai_save_draft_btn")
                     ) {
-                        if (ruleAiState is RuleAiState.Loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.aiGenerating)
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (cloudAvailable) strings.aiGenerateRuleButton else if (strings.isArabic) "بناء الاختصار" else "Build shortcut")
-                        }
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.aiSaveAndActivate)
                     }
-                }
-
-                if (!cloudAvailable) {
-                    Text(
-                        if (isLoadingApps) {
-                            if (strings.isArabic) "جارٍ تحميل التطبيقات المثبّتة…" else "Loading installed apps…"
-                        } else if (strings.isArabic) {
-                            "إنشاء روتين فتح التطبيقات وفصل VPN عند الخروج يعمل محليًا. المحادثة والإملاء والتحليل تحتاج إعداد Gemini."
-                        } else "App-triggered VPN routines work locally. Voice and analysis require Gemini setup.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(onClick = onOpenManualEditor) {
-                        Text(if (strings.isArabic) "إنشاء يدوي" else "Create manually")
-                    }
-                }
-                if (!transcriptionError.isNullOrBlank()) {
-                    Text(
-                        text = transcriptionError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
                 }
             }
         }
-
-        when (ruleAiState) {
-            is RuleAiState.Error -> {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = ruleAiState.message,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-            is RuleAiState.Success -> {
-                val draft = ruleAiState.draft
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(strings.aiDraftPreviewTitle, style = MaterialTheme.typography.titleMedium)
-                            if (cloudAvailable) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val spokenSummary = "${draft.ruleName}. ${draft.explanation}"
-                                        onSpeak(spokenSummary)
-                                    },
-                                    modifier = Modifier.testTag("ai_tts_rule_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSpeakingTts) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isSpeakingTts) strings.aiStopAudio else strings.aiSpeakRule)
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = draft.ruleName,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (draft.explanation.isNotBlank()) {
-                            Text(draft.explanation, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Text(
-                            text = "${strings.aiMatchedApps}: ${
-                                draft.matchedTargetApps.joinToString(", ") { it.label }
-                                    .ifBlank { draft.unmatchedTargetHints.joinToString(", ").ifBlank { "—" } }
-                            }",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        if (draft.unmatchedTargetHints.isNotEmpty()) {
-                            Text(
-                                if (strings.isArabic) "تعذّر العثور على: ${draft.unmatchedTargetHints.joinToString()}"
-                                else "Apps not found: ${draft.unmatchedTargetHints.joinToString()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        if (vpnApps.isEmpty() && draft.selectedVpnApp == null) {
-                            Text(if (strings.isArabic) "ما ظهر تطبيق VPN مثبت. اختره من المحرّر اليدوي إذا كان مثبتًا."
-                                else "No VPN app was detected. Use the manual editor to pick one if installed.")
-                        } else {
-                            var vpnMenuOpen by remember { mutableStateOf(false) }
-                            Box {
-                                OutlinedButton(onClick = { vpnMenuOpen = true }, enabled = vpnApps.isNotEmpty() && !ruleAiState.saving) {
-                                    Text(draft.selectedVpnApp?.label
-                                        ?: if (strings.isArabic) "اختر تطبيق VPN" else "Choose VPN app")
-                                }
-                                DropdownMenu(expanded = vpnMenuOpen, onDismissRequest = { vpnMenuOpen = false }) {
-                                    vpnApps.forEach { app ->
-                                        DropdownMenuItem(text = { Text(app.label) }, onClick = {
-                                            vpnMenuOpen = false
-                                            onPickVpn(app)
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                        if (ruleAiState.saveFailed) {
-                            Text(if (strings.isArabic) "تعذّر حفظ الروتين. جرّب مرة تانية." else "Could not save the routine. Try again.")
-                        }
-                        if (!ttsError.isNullOrBlank()) {
-                            Text(ttsError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-
-                        val canSave = draft.matchedTargetApps.isNotEmpty() && draft.selectedVpnApp != null
-                        Button(
-                            onClick = { onSaveDraft(draft) },
-                            enabled = canSave && !ruleAiState.saving,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_save_draft_btn")
-                        ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.aiSaveAndActivate)
-                        }
-                    }
-                }
-            }
-            else -> Unit
-        }
+        else -> Unit
     }
 }
 
@@ -662,18 +754,6 @@ private fun DeepThinkTabContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Text(
-                        text = strings.aiDeepThinkingNote,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

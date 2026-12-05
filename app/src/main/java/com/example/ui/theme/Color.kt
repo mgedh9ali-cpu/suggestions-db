@@ -3,15 +3,15 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Dark theme
-val DarkBackground = Color(0xFF141918)
-val DarkSurface = Color(0xFF191F1E)
-val DarkSurfaceContainer = Color(0xFF222927)
-val DarkSurfaceHigh = Color(0xFF2B3431)
+val DarkBackground = Color(0xFF10121A)
+val DarkSurface = Color(0xFF191C27)
+val DarkSurfaceContainer = Color(0xFF222634)
+val DarkSurfaceHigh = Color(0xFF2D3344)
 
-val TealPrimaryDark = Color(0xFF9AD3C4)
-val OnTealPrimaryDark = Color(0xFF10392F)
-val TealContainerDark = Color(0xFF1D453C)
-val OnTealContainerDark = Color(0xFFCFEEE4)
+val AccentPrimaryDark = Color(0xFFBAACFF)
+val OnAccentPrimaryDark = Color(0xFF251653)
+val AccentContainerDark = Color(0xFF3A2D67)
+val OnAccentContainerDark = Color(0xFFF1EAFF)
 
 val CobaltSecondaryDark = Color(0xFFB5C9DF)
 val OnCobaltSecondaryDark = Color(0xFF213248)
@@ -23,25 +23,25 @@ val OnAmberTertiaryDark = Color(0xFF432C00)
 val AmberContainerDark = Color(0xFF493827)
 val OnAmberContainerDark = Color(0xFFFFDFAA)
 
-val ErrorDark = Color(0xFFFF6B6B)
-val OnErrorDark = Color(0xFF56000A)
-val ErrorContainerDark = Color(0xFF7A0D19)
-val OnErrorContainerDark = Color(0xFFFFDAD9)
+val ErrorDark = Color(0xFFFFB4AB)
+val OnErrorDark = Color(0xFF58120C)
+val ErrorContainerDark = Color(0xFF50201E)
+val OnErrorContainerDark = Color(0xFFFFDAD5)
 
-val DarkOnSurface = Color(0xFFE7EEEB)
-val DarkOnSurfaceVariant = Color(0xFFB5C3BF)
-val DarkOutline = Color(0xFF71817D)
+val DarkOnSurface = Color(0xFFF3F4FC)
+val DarkOnSurfaceVariant = Color(0xFFC3C8DC)
+val DarkOutline = Color(0xFF929AB7)
 
 // Light theme
-val LightBackground = Color(0xFFF5F8F7)
+val LightBackground = Color(0xFFF6F7FC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceContainer = Color(0xFFECF2F0)
-val LightSurfaceHigh = Color(0xFFE3EBE8)
+val LightSurfaceContainer = Color(0xFFECEEF8)
+val LightSurfaceHigh = Color(0xFFDDE1F0)
 
-val TealPrimaryLight = Color(0xFF216B5B)
-val OnTealPrimaryLight = Color(0xFFFFFFFF)
-val TealContainerLight = Color(0xFFDDEEE8)
-val OnTealContainerLight = Color(0xFF183E35)
+val AccentPrimaryLight = Color(0xFF563EBA)
+val OnAccentPrimaryLight = Color(0xFFFFFFFF)
+val AccentContainerLight = Color(0xFFE9E1FF)
+val OnAccentContainerLight = Color(0xFF2E1B68)
 
 val CobaltSecondaryLight = Color(0xFF45617B)
 val OnCobaltSecondaryLight = Color(0xFFFFFFFF)
@@ -53,14 +53,14 @@ val OnAmberTertiaryLight = Color(0xFFFFFFFF)
 val AmberContainerLight = Color(0xFFF8EAD7)
 val OnAmberContainerLight = Color(0xFF3A2000)
 
-val ErrorLight = Color(0xFFC62828)
+val ErrorLight = Color(0xFFA52B33)
 val OnErrorLight = Color(0xFFFFFFFF)
-val ErrorContainerLight = Color(0xFFFFDAD6)
+val ErrorContainerLight = Color(0xFFFCE8E8)
 val OnErrorContainerLight = Color(0xFF410002)
 
-val LightOnSurface = Color(0xFF202C28)
-val LightOnSurfaceVariant = Color(0xFF52625C)
-val LightOutline = Color(0xFF778781)
+val LightOnSurface = Color(0xFF161A2A)
+val LightOnSurfaceVariant = Color(0xFF49516A)
+val LightOutline = Color(0xFF69728E)
 
 // Semantic Status Accents
 val StatusConnected = Color(0xFF25846C)

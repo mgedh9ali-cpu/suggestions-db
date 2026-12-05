@@ -107,7 +107,7 @@ fun PermissionsDoctorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "doctor_hero") {
@@ -116,69 +116,49 @@ fun PermissionsDoctorScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = strings.doctorTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = onRefresh,
-                                    modifier = Modifier.testTag("doctor_refresh_button")
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = strings.refreshLabel)
-                                }
-                            }
-                            Text(
-                                text = strings.doctorSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = MaterialTheme.shapes.small
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = MaterialTheme.shapes.medium
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.PhoneAndroid,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "${strings.deviceManufacturerLabel}: ${deviceHealth.manufacturer} ${deviceHealth.model} (API ${deviceHealth.androidVersion})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
+                                Icon(Icons.Default.PhoneAndroid, contentDescription = null, modifier = Modifier.padding(12.dp).size(24.dp))
                             }
-                            FilledTonalButton(
-                                onClick = onOpenBatteryDoctor,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("doctor_open_battery_doctor_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.BatterySaver,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "${deviceHealth.manufacturer} ${deviceHealth.model}",
+                                    style = MaterialTheme.typography.titleMedium
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.batteryDoctorTitle)
+                                Text(
+                                    text = "Android API ${deviceHealth.androidVersion}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
+                            IconButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.testTag("doctor_refresh_button")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = strings.refreshLabel)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenBatteryDoctor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("doctor_open_battery_doctor_btn")
+                        ) {
+                            Icon(Icons.Default.BatterySaver, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (strings.isArabic) "فحص البطارية" else "Battery check")
                         }
                     }
                 }

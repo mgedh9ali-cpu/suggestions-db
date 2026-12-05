@@ -9,7 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -256,13 +257,16 @@ private fun VpnFlowAppShell(
                                 VpnFlowRoutes.DOCTOR -> strings.doctorTitle
                                 else -> strings.appTitle
                             },
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     actions = {
                         Box {
                             IconButton(onClick = { appearanceMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = if (strings.isArabic) "المظهر واللغة" else "Appearance and language")
+                                Icon(Icons.Outlined.Settings, contentDescription = if (strings.isArabic) "المظهر واللغة" else "Appearance and language")
                             }
                             DropdownMenu(expanded = appearanceMenu, onDismissRequest = { appearanceMenu = false }) {
                                 listOf(

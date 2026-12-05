@@ -223,6 +223,23 @@ fun HomeScreen(
                 }
             }
 
+            item(key = "device_tools") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HomeToolButton(
+                        text = if (strings.isArabic) "القوالب والسجل" else "Templates & log",
+                        icon = Icons.Default.History,
+                        onClick = onOpenTemplatesAndLogs,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HomeToolButton(
+                        text = if (strings.isArabic) "فحص البطارية" else "Battery check",
+                        icon = Icons.Default.BatterySaver,
+                        onClick = onOpenBatteryDoctor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             item(key = "rules_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -243,14 +260,6 @@ fun HomeScreen(
                                 )
                             }
                             DropdownMenu(expanded = showTools, onDismissRequest = { showTools = false }) {
-                                RoutineMenuItem(strings.templatesAndLogsButton, Icons.Default.History) {
-                                    showTools = false
-                                    onOpenTemplatesAndLogs()
-                                }
-                                RoutineMenuItem(strings.batteryDoctorButton, Icons.Default.BatterySaver) {
-                                    showTools = false
-                                    onOpenBatteryDoctor()
-                                }
                                 RoutineMenuItem(strings.analyticsButton, Icons.Default.Analytics) {
                                     showTools = false
                                     onOpenAnalytics()
@@ -499,17 +508,28 @@ private fun MasterStatusCard(
 ) {
     val strings = LocalAppStrings.current
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = if (masterEnabled) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = if (masterEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.AutoMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (masterEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                    contentColor = if (masterEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                ) {
+                    Icon(Icons.Default.AutoMode, contentDescription = null, modifier = Modifier.padding(12.dp).size(24.dp))
+                }
                 Column(Modifier.weight(1f)) {
-                    Text(strings.masterSwitchTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(strings.masterSwitchTitle, style = MaterialTheme.typography.titleLarge)
                     Text(
                         if (masterEnabled) strings.activeRulesCount(activeCount) else strings.masterSwitchPaused,
                         style = MaterialTheme.typography.bodySmall
@@ -526,6 +546,24 @@ private fun MasterStatusCard(
                 Text(lastEvent, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+@Composable
+private fun HomeToolButton(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text)
     }
 }
 

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -36,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +102,7 @@ fun VpnFlowAdaptiveScaffold(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useRail = maxWidth >= AdaptiveNavRailBreakpoint
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -105,7 +110,7 @@ fun VpnFlowAdaptiveScaffold(
             floatingActionButton = floatingActionButton,
             snackbarHost = snackbarHost,
             bottomBar = {
-                if (isTopLevelRoute && !useRail) {
+                if (isTopLevelRoute && !useRail && !keyboardOpen) {
                     VpnFlowBottomNavigationBar(
                         destinations = destinations,
                         currentRoute = currentRoute,
@@ -118,6 +123,7 @@ fun VpnFlowAdaptiveScaffold(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (isTopLevelRoute && useRail) {
                     VpnFlowNavigationRail(
@@ -173,6 +179,13 @@ fun VpnFlowBottomNavigationBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
                 modifier = Modifier.testTag(dest.testTag)
             )
         }
