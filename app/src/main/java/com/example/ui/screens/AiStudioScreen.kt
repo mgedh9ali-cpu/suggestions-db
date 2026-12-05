@@ -75,6 +75,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.StatusConnected
 import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.DeepThinkUiState
+import com.example.ui.viewmodel.GeminiConnectionState
 import com.example.ui.viewmodel.LiveVoiceUiState
 import com.example.ui.viewmodel.RuleAiState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -104,6 +105,7 @@ fun AiStudioScreen(
     val ttsError by viewModel.ttsError.collectAsStateWithLifecycle()
     val deepThinkState by viewModel.deepThinkState.collectAsStateWithLifecycle()
     val liveVoiceState by viewModel.liveVoiceState.collectAsStateWithLifecycle()
+    val geminiConnection by viewModel.geminiConnection.collectAsStateWithLifecycle()
 
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -165,6 +167,34 @@ fun AiStudioScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (cloudAvailable) {
+                item(key = "gemini_connection") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { viewModel.checkGeminiConnection(strings.isArabic) },
+                            enabled = geminiConnection != GeminiConnectionState.Checking,
+                            modifier = Modifier.testTag("gemini_connection_check")
+                        ) {
+                            Text(if (strings.isArabic) "فحص اتصال Gemini" else "Check Gemini connection")
+                        }
+                        val state = geminiConnection
+                        val message = when (state) {
+                            GeminiConnectionState.Idle -> null
+                            GeminiConnectionState.Checking -> if (strings.isArabic) "جارٍ فحص الاتصال…" else "Checking connection…"
+                            GeminiConnectionState.Ready -> if (strings.isArabic) "Gemini ردّ على اختبار النص." else "Gemini responded to the text test."
+                            is GeminiConnectionState.Error -> state.message
+                        }
+                        if (message != null) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state is GeminiConnectionState.Error) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
             when (currentTab) {
                 0 -> {
                     item(key = "rule_creator_card") {

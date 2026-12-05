@@ -9,6 +9,20 @@ plugins {
   alias(libs.plugins.hilt.android)
 }
 
+val requireFirebase = providers.gradleProperty("requireFirebase").orElse("false").map(String::toBoolean)
+val firebaseSiteKey = providers.gradleProperty("firebaseRecaptchaSiteKey")
+  .orElse(providers.environmentVariable("FIREBASE_APPCHECK_RECAPTCHA_SITE_KEY"))
+  .orElse("")
+  .get()
+require(firebaseSiteKey.matches(Regex("[A-Za-z0-9_-]*"))) {
+  "firebaseRecaptchaSiteKey must be a reCAPTCHA Android site key."
+}
+if (requireFirebase.get()) {
+  require(file("google-services.json").isFile) {
+    "Firebase build requested. Place the Android app configuration at app/google-services.json."
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -17,9 +31,10 @@ android {
     applicationId = "com.aistudio.vpnflow.qmkxzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.2.1"
+    versionCode = 5
+    versionName = "1.2.2"
 
+    buildConfigField("String", "FIREBASE_RECAPTCHA_SITE_KEY", "\"$firebaseSiteKey\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -122,6 +137,7 @@ dependencies {
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.playintegrity)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

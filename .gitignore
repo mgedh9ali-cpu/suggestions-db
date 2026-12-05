@@ -16,3 +16,6 @@
 local.properties
 .env
 debug.keystore
+
+# Project-specific Firebase client configuration
+google-services.json

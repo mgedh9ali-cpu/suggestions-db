@@ -56,6 +56,13 @@ sealed interface DeepThinkUiState {
     data class Error(val message: String) : DeepThinkUiState
 }
 
+sealed interface GeminiConnectionState {
+    data object Idle : GeminiConnectionState
+    data object Checking : GeminiConnectionState
+    data object Ready : GeminiConnectionState
+    data class Error(val message: String) : GeminiConnectionState
+}
+
 sealed interface LiveVoiceUiState {
     data object Disconnected : LiveVoiceUiState
     data object Connecting : LiveVoiceUiState
@@ -78,6 +85,33 @@ class AiStudioViewModel @Inject constructor(
     }
 
     val isGeminiConfigured = FirebaseApp.getApps(appContext).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
+
+    private val _geminiConnection = MutableStateFlow<GeminiConnectionState>(GeminiConnectionState.Idle)
+    val geminiConnection = _geminiConnection.asStateFlow()
+
+    fun checkGeminiConnection(isArabic: Boolean) {
+        if (!isGeminiConfigured || _geminiConnection.value == GeminiConnectionState.Checking) return
+        _geminiConnection.value = GeminiConnectionState.Checking
+        viewModelScope.launch {
+            try {
+                aiRepository.checkTextConnection()
+                _geminiConnection.value = GeminiConnectionState.Ready
+            } catch (_: TimeoutCancellationException) {
+                _geminiConnection.value = GeminiConnectionState.Error(
+                    if (isArabic) "انتهت مهلة الاتصال. تأكد من الإنترنت وحاول مجددًا."
+                    else "Connection timed out. Check your internet connection and try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Gemini connection check failed: ${e.javaClass.simpleName}")
+                _geminiConnection.value = GeminiConnectionState.Error(
+                    if (isArabic) "تعذّر الاتصال بـ Gemini. تحقق من تفعيل Firebase AI Logic وإعداد App Check لهذا الإصدار."
+                    else "Could not reach Gemini. Verify Firebase AI Logic and App Check for this build."
+                )
+            }
+        }
+    }
 
     private val _promptText = MutableStateFlow("")
     val promptText: StateFlow<String> = _promptText.asStateFlow()

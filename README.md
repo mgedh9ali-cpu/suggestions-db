@@ -30,6 +30,17 @@ It supports **Arabic (RTL)** by default alongside **English (LTR)**, and is engi
 
 ---
 
+## Firebase AI Logic
+
+Local VPN routines and text drafts work in the public build. To build with cloud Gemini features:
+
+1. Register the Android app with package name `com.aistudio.vpnflow.qmkxzt` in the intended Firebase project. Save its client configuration as `app/google-services.json`.
+2. Run the Firebase AI Logic setup in the Firebase console and select **Gemini Developer API**, the provider used by the app.
+3. For a private debug build, register the per-install App Check debug token in Firebase. For a signed release, register the signing certificate's SHA-256 with the Play Integrity provider and configure the attestation policy for your distribution channel. Alternatively, register the reCAPTCHA Android provider and pass its Android site key as `-PfirebaseRecaptchaSiteKey=...` when building the release.
+4. Build using `./gradlew :app:assembleDebug -PrequireFirebase=true` or the corresponding signed release task. Open **Check Gemini connection** in the app to test a real text request. Verify dictation and Gemini Live separately on the phone.
+
+Keep debug tokens and signing keys private. The public GitHub workflow builds the app from source without access to a Firebase project.
+
 ## Build & Test
 
 - **Compile Debug APK:** `gradle :app:assembleDebug`

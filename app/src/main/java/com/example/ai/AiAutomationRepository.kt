@@ -71,10 +71,10 @@ class AiAutomationRepository {
     companion object {
         private const val TAG = "AiAutomationRepository"
         const val MODEL_RULE_PARSER = "gemini-3.8-flash"
-        const val MODEL_TRANSCRIBE = "gemini-3.5-transcribe"
+        const val MODEL_TRANSCRIBE = MODEL_RULE_PARSER
         const val MODEL_TTS = "gemini-3.8-flash-tts"
-        const val MODEL_LIVE = "gemini-3.8-live"
-        const val MODEL_HIGH_THINKING = "gemini-4-carbon"
+        const val MODEL_LIVE = "gemini-3.1-flash-live-preview"
+        const val MODEL_HIGH_THINKING = "gemini-4-hydrogen"
     }
 
     private val ruleSchema = Schema.obj(
@@ -135,7 +135,6 @@ class AiAutomationRepository {
         )
     }
 
-    // High-thinking model: gemini-4-carbon with ThinkingLevel.HIGH and NO maxOutputTokens
     private val highThinkingModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = MODEL_HIGH_THINKING,
@@ -488,6 +487,11 @@ class AiAutomationRepository {
                 val tokens = cleaned.split(Regex("\\s+")).filter { it.length >= 2 }
                 tokens.any { token -> rule.ruleName.lowercase().contains(token) }
             }
+    }
+
+    suspend fun checkTextConnection() = withTimeout(15_000L) {
+        val response = transcribeModel.generateContent("Reply with the single word OK.")
+        check(!response.text.isNullOrBlank()) { "Gemini returned no text." }
     }
 
     suspend fun transcribeMicrophoneAudio(wavBytes: ByteArray, isArabicPreferred: Boolean): String {
