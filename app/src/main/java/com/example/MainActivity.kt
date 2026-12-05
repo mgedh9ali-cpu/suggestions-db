@@ -122,7 +122,12 @@ class MainActivity : ComponentActivity() {
             val aiVm: AiStudioViewModel = hiltViewModel()
             val prefs by dashboardVm.preferences.collectAsStateWithLifecycle()
 
-            val strings = if (prefs.isArabic) ArabicStrings else EnglishStrings
+            val baseStrings = if (prefs.isArabic) ArabicStrings else EnglishStrings
+            val strings = if (aiVm.isGeminiConfigured) baseStrings else baseStrings.copy(
+                aiStudioTitle = if (prefs.isArabic) "إنشاء اختصار من نص" else "Create a shortcut from text",
+                navAiStudio = if (prefs.isArabic) "من نص" else "From text",
+                aiCreateShort = if (prefs.isArabic) "إنشاء من نص" else "Create from text"
+            )
             val layoutDir = if (prefs.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
             CompositionLocalProvider(
@@ -332,6 +337,7 @@ private fun VpnFlowAppShell(
                                 onTriggerPanicMode = { clearLogs ->
                                     dashboardVm.activatePanicMode(clearLogs, prefs.isArabic)
                                 },
+                                showVoiceCommand = aiVm.isGeminiConfigured,
                                 onStartVoiceCommand = dashboardVm::startHomeVoiceCommand,
                                 onStopVoiceCommand = {
                                     dashboardVm.stopAndExecuteHomeVoiceCommand(
@@ -372,6 +378,8 @@ private fun VpnFlowAppShell(
                             AiStudioScreen(
                                 viewModel = aiVm,
                                 installedApps = installedApps,
+                                isLoadingApps = isLoadingApps,
+                                onOpenManualEditor = { navController.navigate(VpnFlowRoutes.ruleEditor()) },
                                 onRuleSaved = {
                                     navController.navigate(VpnFlowRoutes.HOME) {
                                         popUpTo(VpnFlowRoutes.HOME) { inclusive = false }

@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,6 +53,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,12 +84,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun AiStudioScreen(
     viewModel: AiStudioViewModel,
     installedApps: List<InstalledAppInfo>,
+    isLoadingApps: Boolean,
+    onOpenManualEditor: () -> Unit,
     onRuleSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val cloudAvailable = viewModel.isGeminiConfigured
+    val currentTab = if (cloudAvailable) selectedTab else 0
 
     val promptText by viewModel.promptText.collectAsStateWithLifecycle()
     val ruleAiState by viewModel.ruleAiState.collectAsStateWithLifecycle()
@@ -125,28 +132,30 @@ fun AiStudioScreen(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PrimaryTabRow(
-            selectedTabIndex = selectedTab,
-            modifier = Modifier.widthIn(max = 720.dp)
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text(strings.aiTabRuleCreator, maxLines = 1) },
-                icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text(strings.aiTabLiveVoice, maxLines = 1) },
-                icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text(strings.aiTabDeepDiagnosis, maxLines = 1) },
-                icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
+        if (cloudAvailable) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.widthIn(max = 720.dp)
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text(strings.aiTabRuleCreator, maxLines = 1) },
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text(strings.aiTabLiveVoice, maxLines = 1) },
+                    icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text(strings.aiTabDeepDiagnosis, maxLines = 1) },
+                    icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+            }
         }
 
         LazyColumn(
@@ -156,11 +165,16 @@ fun AiStudioScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            when (selectedTab) {
+            when (currentTab) {
                 0 -> {
                     item(key = "rule_creator_card") {
                         RuleCreatorTabContent(
                             promptText = promptText,
+                            cloudAvailable = cloudAvailable,
+                            isLoadingApps = isLoadingApps,
+                            vpnApps = installedApps.filter { it.isLikelyVpn },
+                            onPickVpn = viewModel::selectDraftVpn,
+                            onOpenManualEditor = onOpenManualEditor,
                             onPromptChange = viewModel::updatePromptText,
                             isRecordingMic = isRecordingMic,
                             isTranscribing = isTranscribing,
@@ -175,7 +189,7 @@ fun AiStudioScreen(
                                     runWithMicPermission { viewModel.startVoiceDictation() }
                                 }
                             },
-                            onGenerate = { viewModel.generateRule(installedApps) },
+                            onGenerate = { viewModel.generateRule(installedApps, strings.isArabic) },
                             onSaveDraft = { draft ->
                                 viewModel.saveDraftRule(draft, onRuleSaved)
                             },
@@ -185,8 +199,8 @@ fun AiStudioScreen(
                             }
                         )
                     }
-                    item(key = "app_actions_card") {
-                        AppActionsGuideCard()
+                    if (cloudAvailable) {
+                        item(key = "app_actions_card") { AppActionsGuideCard() }
                     }
                 }
                 1 -> {
@@ -224,6 +238,11 @@ fun AiStudioScreen(
 @Composable
 private fun RuleCreatorTabContent(
     promptText: String,
+    cloudAvailable: Boolean,
+    isLoadingApps: Boolean,
+    vpnApps: List<InstalledAppInfo>,
+    onPickVpn: (InstalledAppInfo) -> Unit,
+    onOpenManualEditor: () -> Unit,
     onPromptChange: (String) -> Unit,
     isRecordingMic: Boolean,
     isTranscribing: Boolean,
@@ -250,8 +269,12 @@ private fun RuleCreatorTabContent(
                 OutlinedTextField(
                     value = promptText,
                     onValueChange = onPromptChange,
-                    label = { Text(strings.aiPromptLabel) },
-                    placeholder = { Text(strings.aiPromptPlaceholder) },
+                    label = { Text(if (cloudAvailable) strings.aiPromptLabel else if (strings.isArabic) "اوصف روتين VPN" else "Describe a VPN routine") },
+                    placeholder = {
+                        Text(if (cloudAvailable) strings.aiPromptPlaceholder else if (strings.isArabic) {
+                            "شغّل VPN لما أفتح ChatGPT وافصله لما أطلع"
+                        } else "Connect VPN when I open ChatGPT and disconnect when I leave")
+                    },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier
@@ -263,37 +286,40 @@ private fun RuleCreatorTabContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = onToggleMic,
-                        colors = if (isRecordingMic) {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    if (cloudAvailable) {
+                        FilledTonalButton(
+                            onClick = onToggleMic,
+                            colors = if (isRecordingMic) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            enabled = !isTranscribing,
+                            modifier = Modifier.testTag("ai_mic_transcribe_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isRecordingMic) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                        enabled = !isTranscribing,
-                        modifier = Modifier.testTag("ai_mic_transcribe_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (isRecordingMic) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            when {
-                                isTranscribing -> strings.aiTranscribing
-                                isRecordingMic -> strings.aiStopRecording
-                                else -> strings.aiMicTranscribe
-                            }
-                        )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    isTranscribing -> strings.aiTranscribing
+                                    isRecordingMic -> strings.aiStopRecording
+                                    else -> strings.aiMicTranscribe
+                                }
+                            )
+                        }
                     }
 
                     Button(
                         onClick = onGenerate,
-                        enabled = promptText.isNotBlank() && ruleAiState !is RuleAiState.Loading,
+                        enabled = !isLoadingApps && promptText.isNotBlank() && ruleAiState !is RuleAiState.Loading &&
+                            (ruleAiState as? RuleAiState.Success)?.saving != true,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("ai_generate_rule_btn")
@@ -309,11 +335,25 @@ private fun RuleCreatorTabContent(
                         } else {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(strings.aiGenerateRuleButton)
+                            Text(if (cloudAvailable) strings.aiGenerateRuleButton else if (strings.isArabic) "بناء الاختصار" else "Build shortcut")
                         }
                     }
                 }
 
+                if (!cloudAvailable) {
+                    Text(
+                        if (isLoadingApps) {
+                            if (strings.isArabic) "جارٍ تحميل التطبيقات المثبّتة…" else "Loading installed apps…"
+                        } else if (strings.isArabic) {
+                            "إنشاء روتين فتح التطبيقات وفصل VPN عند الخروج يعمل محليًا. المحادثة والإملاء والتحليل تحتاج إعداد Gemini."
+                        } else "App-triggered VPN routines work locally. Voice and analysis require Gemini setup.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = onOpenManualEditor) {
+                        Text(if (strings.isArabic) "إنشاء يدوي" else "Create manually")
+                    }
+                }
                 if (!transcriptionError.isNullOrBlank()) {
                     Text(
                         text = transcriptionError,
@@ -356,20 +396,22 @@ private fun RuleCreatorTabContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(strings.aiDraftPreviewTitle, style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(
-                                onClick = {
-                                    val spokenSummary = "${draft.ruleName}. ${draft.explanation}"
-                                    onSpeak(spokenSummary)
-                                },
-                                modifier = Modifier.testTag("ai_tts_rule_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSpeakingTts) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isSpeakingTts) strings.aiStopAudio else strings.aiSpeakRule)
+                            if (cloudAvailable) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val spokenSummary = "${draft.ruleName}. ${draft.explanation}"
+                                        onSpeak(spokenSummary)
+                                    },
+                                    modifier = Modifier.testTag("ai_tts_rule_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSpeakingTts) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isSpeakingTts) strings.aiStopAudio else strings.aiSpeakRule)
+                                }
                             }
                         }
 
@@ -388,10 +430,37 @@ private fun RuleCreatorTabContent(
                             }",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Text(
-                            text = "${strings.aiMatchedVpn}: ${draft.selectedVpnApp?.label ?: "—"}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        if (draft.unmatchedTargetHints.isNotEmpty()) {
+                            Text(
+                                if (strings.isArabic) "تعذّر العثور على: ${draft.unmatchedTargetHints.joinToString()}"
+                                else "Apps not found: ${draft.unmatchedTargetHints.joinToString()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (vpnApps.isEmpty() && draft.selectedVpnApp == null) {
+                            Text(if (strings.isArabic) "ما ظهر تطبيق VPN مثبت. اختره من المحرّر اليدوي إذا كان مثبتًا."
+                                else "No VPN app was detected. Use the manual editor to pick one if installed.")
+                        } else {
+                            var vpnMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(onClick = { vpnMenuOpen = true }, enabled = vpnApps.isNotEmpty() && !ruleAiState.saving) {
+                                    Text(draft.selectedVpnApp?.label
+                                        ?: if (strings.isArabic) "اختر تطبيق VPN" else "Choose VPN app")
+                                }
+                                DropdownMenu(expanded = vpnMenuOpen, onDismissRequest = { vpnMenuOpen = false }) {
+                                    vpnApps.forEach { app ->
+                                        DropdownMenuItem(text = { Text(app.label) }, onClick = {
+                                            vpnMenuOpen = false
+                                            onPickVpn(app)
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                        if (ruleAiState.saveFailed) {
+                            Text(if (strings.isArabic) "تعذّر حفظ الروتين. جرّب مرة تانية." else "Could not save the routine. Try again.")
+                        }
                         if (!ttsError.isNullOrBlank()) {
                             Text(ttsError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -399,7 +468,7 @@ private fun RuleCreatorTabContent(
                         val canSave = draft.matchedTargetApps.isNotEmpty() && draft.selectedVpnApp != null
                         Button(
                             onClick = { onSaveDraft(draft) },
-                            enabled = canSave,
+                            enabled = canSave && !ruleAiState.saving,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("ai_save_draft_btn")

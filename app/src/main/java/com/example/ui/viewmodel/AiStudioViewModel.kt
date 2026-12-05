@@ -10,12 +10,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAutomationRepository
 import com.example.ai.AudioRecorderHelper
 import com.example.ai.GeneratedRuleDraft
+import com.example.ai.LocalVpnRuleParser
 import com.example.ai.PcmAudioPlayer
 import com.example.automation.OemCompatibilityManager
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
 import com.example.data.local.VpnExecutionStrategy
 import com.example.data.repository.AutomationRuleRepository
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.LiveSession
@@ -42,7 +44,7 @@ import javax.inject.Inject
 sealed interface RuleAiState {
     data object Idle : RuleAiState
     data object Loading : RuleAiState
-    data class Success(val draft: GeneratedRuleDraft) : RuleAiState
+    data class Success(val draft: GeneratedRuleDraft, val saving: Boolean = false, val saveFailed: Boolean = false) : RuleAiState
     data class Error(val message: String) : RuleAiState
 }
 
@@ -74,6 +76,8 @@ class AiStudioViewModel @Inject constructor(
     companion object {
         private const val TAG = "AiStudioViewModel"
     }
+
+    val isGeminiConfigured = FirebaseApp.getApps(appContext).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
 
     private val _promptText = MutableStateFlow("")
     val promptText: StateFlow<String> = _promptText.asStateFlow()
@@ -117,51 +121,78 @@ class AiStudioViewModel @Inject constructor(
         cachedInstalledApps = apps
     }
 
-    fun generateRule(installedApps: List<InstalledAppInfo>) {
+    fun generateRule(installedApps: List<InstalledAppInfo>, isArabic: Boolean) {
         val input = _promptText.value.trim()
-        if (input.isEmpty()) return
+        if (input.isEmpty() || _ruleAiState.value == RuleAiState.Loading) return
         cachedInstalledApps = installedApps
 
         viewModelScope.launch {
             _ruleAiState.value = RuleAiState.Loading
             try {
-                val draft = aiRepository.generateRuleFromNaturalLanguage(input, installedApps)
-                _ruleAiState.value = RuleAiState.Success(draft)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI rule generation timed out", e)
-                _ruleAiState.value = RuleAiState.Error("Request timed out after 60 seconds. Please try again.")
+                val draft = if (isGeminiConfigured) {
+                    aiRepository.generateRuleFromNaturalLanguage(input, installedApps)
+                } else {
+                    LocalVpnRuleParser.parse(input, installedApps, isArabic)
+                }
+                _ruleAiState.value = if (draft != null) RuleAiState.Success(draft) else localPromptHelp(isArabic)
             } catch (e: CancellationException) {
-                throw e
+                if (e !is TimeoutCancellationException) throw e
+                _ruleAiState.value = localFallback(input, installedApps, isArabic)
             } catch (e: Exception) {
-                Log.e(TAG, "AI rule generation failed", e)
-                _ruleAiState.value = RuleAiState.Error(e.localizedMessage ?: "Failed to generate rule.")
+                Log.w(TAG, "Cloud rule generation unavailable", e)
+                _ruleAiState.value = localFallback(input, installedApps, isArabic)
             }
         }
     }
 
+    private fun localPromptHelp(arabic: Boolean): RuleAiState.Error = RuleAiState.Error(
+        if (arabic) "اكتب مثلًا: شغّل VPN لما أفتح ChatGPT وافصله لما أطلع. للخيارات الأخرى استخدم إنشاء يدوي."
+        else "Try: Connect VPN when I open ChatGPT and disconnect when I leave. Use the manual editor for other routines."
+    )
+
+    private fun localFallback(input: String, apps: List<InstalledAppInfo>, arabic: Boolean): RuleAiState =
+        LocalVpnRuleParser.parse(input, apps, arabic)?.let { RuleAiState.Success(it) } ?: localPromptHelp(arabic)
+
+    fun selectDraftVpn(app: InstalledAppInfo) {
+        val state = _ruleAiState.value as? RuleAiState.Success ?: return
+        if (!state.saving && app.isLikelyVpn) {
+            _ruleAiState.value = state.copy(draft = state.draft.copy(selectedVpnApp = app), saveFailed = false)
+        }
+    }
+
     fun saveDraftRule(draft: GeneratedRuleDraft, onSaved: () -> Unit) {
+        val state = _ruleAiState.value as? RuleAiState.Success ?: return
+        if (state.saving || state.draft != draft) return
         val vpn = draft.selectedVpnApp ?: return
         val targets = draft.matchedTargetApps.map { it.packageName }
         if (targets.isEmpty()) return
+        _ruleAiState.value = state.copy(saving = true, saveFailed = false)
 
         viewModelScope.launch {
-            ruleRepository.saveRule(
-                AutomationRule(
-                    ruleName = draft.ruleName,
-                    targetAppPackages = targets,
-                    vpnAppPackage = vpn.packageName,
-                    vpnAppLabel = vpn.label,
-                    connectOnOpen = draft.connectOnOpen,
-                    disconnectOnClose = draft.disconnectOnClose,
-                    autoReturnToTarget = draft.autoReturnToTarget,
-                    isEnabled = true,
-                    delayMs = draft.delayMs,
-                    strategy = draft.strategy
+            try {
+                ruleRepository.saveRule(
+                    AutomationRule(
+                        ruleName = draft.ruleName,
+                        targetAppPackages = targets,
+                        vpnAppPackage = vpn.packageName,
+                        vpnAppLabel = vpn.label,
+                        connectOnOpen = draft.connectOnOpen,
+                        disconnectOnClose = draft.disconnectOnClose,
+                        autoReturnToTarget = draft.autoReturnToTarget,
+                        isEnabled = true,
+                        delayMs = draft.delayMs,
+                        strategy = draft.strategy
+                    )
                 )
-            )
-            _ruleAiState.value = RuleAiState.Idle
-            _promptText.value = ""
-            onSaved()
+                _ruleAiState.value = RuleAiState.Idle
+                _promptText.value = ""
+                onSaved()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not save routine draft", e)
+                _ruleAiState.value = state.copy(saveFailed = true)
+            }
         }
     }
 

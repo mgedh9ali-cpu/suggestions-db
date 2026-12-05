@@ -25,6 +25,7 @@
         <intent>
             <action android:name="android.net.VpnService" />
         </intent>
+        <package android:name="com.android.vending" />
         <package android:name="com.wireguard.android" />
         <package android:name="de.blinkt.openvpn" />
         <package android:name="net.openvpn.openvpn" />

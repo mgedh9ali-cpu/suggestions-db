@@ -82,9 +82,9 @@ class InstalledAppsProvider(private val context: Context) {
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val lowerPkg = pkg.lowercase()
             val isVpn = vpnKeywords.any { lowerPkg.contains(it) }
-            if (isSystem && !isVpn) continue
+            if (isSystem && !isVpn && pkg != "com.android.vending") continue
             val launchIntent = pm.getLaunchIntentForPackage(pkg)
-            if (launchIntent == null && !isVpn) continue
+            if (launchIntent == null && !isVpn && pkg != "com.android.vending") continue
 
             val label = pm.getApplicationLabel(appInfo).toString().trim().ifEmpty { pkg }
             val bitmap = runCatching {

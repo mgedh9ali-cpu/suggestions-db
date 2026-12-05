@@ -138,6 +138,7 @@ fun HomeScreen(
     onOpenAnalytics: () -> Unit = {},
     onOpenTemplatesAndLogs: () -> Unit,
     onTriggerPanicMode: (Boolean) -> Unit = {},
+    showVoiceCommand: Boolean = true,
     onStartVoiceCommand: () -> Unit,
     onStopVoiceCommand: () -> Unit,
     onCancelVoiceCommand: () -> Unit,
@@ -277,11 +278,13 @@ fun HomeScreen(
                             Text(strings.newRuleButton)
                         }
                     }
-                    HomeVoiceCommandButton(
-                        voiceState = voiceState,
-                        onStartRecording = onStartVoiceCommand,
-                        onStopAndExecute = onStopVoiceCommand
-                    )
+                    if (showVoiceCommand) {
+                        HomeVoiceCommandButton(
+                            voiceState = voiceState,
+                            onStartRecording = onStartVoiceCommand,
+                            onStopAndExecute = onStopVoiceCommand
+                        )
+                    }
 
                     if (rules.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
