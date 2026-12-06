@@ -9,6 +9,17 @@ data class TopWorkflowStat(
     val runCount: Int
 )
 
+data class ExecutionDay(
+    val daysAgo: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val successes: Int,
+    val restorations: Int,
+    val failures: Int
+) {
+    val total: Int get() = successes + restorations + failures
+}
+
 data class VpnFlowAnalyticsSummary(
     val totalRules: Int = 0,
     val activeRules: Int = 0,
@@ -19,12 +30,14 @@ data class VpnFlowAnalyticsSummary(
     val restoredCount7d: Int = 0,
     val failedCount7d: Int = 0,
     val successRatePercent: Int = 100,
-    val topWorkflows: List<TopWorkflowStat> = emptyList()
+    val topWorkflows: List<TopWorkflowStat> = emptyList(),
+    val days: List<ExecutionDay> = emptyList()
 )
 
 class ComputeAnalyticsUseCase {
     companion object {
-        private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val DAY_MS = 24L * 60L * 60L * 1000L
+        private const val SEVEN_DAYS_MS = 7 * DAY_MS
     }
 
     operator fun invoke(
@@ -33,7 +46,10 @@ class ComputeAnalyticsUseCase {
         nowMs: Long = System.currentTimeMillis()
     ): VpnFlowAnalyticsSummary {
         val cutoff = nowMs - SEVEN_DAYS_MS
-        val recentLogs = logs.filter { it.timestamp >= cutoff }
+        val recentLogs = logs.filter { it.timestamp in cutoff..nowMs }
+        val dailySuccess = IntArray(7)
+        val dailyRestored = IntArray(7)
+        val dailyFailed = IntArray(7)
 
         var successCount = 0
         var restoredCount = 0
@@ -41,10 +57,20 @@ class ComputeAnalyticsUseCase {
         val countsByWorkflow = linkedMapOf<String, Int>()
 
         for (log in recentLogs) {
+            val daysAgo = ((nowMs - log.timestamp) / DAY_MS).toInt().coerceAtMost(6)
             when (log.status) {
-                ExecutionStatus.SUCCESS.name -> successCount++
-                ExecutionStatus.RESTORED.name -> restoredCount++
-                ExecutionStatus.FAILED.name -> failedCount++
+                ExecutionStatus.SUCCESS.name -> {
+                    successCount++
+                    dailySuccess[daysAgo]++
+                }
+                ExecutionStatus.RESTORED.name -> {
+                    restoredCount++
+                    dailyRestored[daysAgo]++
+                }
+                ExecutionStatus.FAILED.name -> {
+                    failedCount++
+                    dailyFailed[daysAgo]++
+                }
             }
             val name = log.workflowName.trim()
             if (name.isNotEmpty()) {
@@ -78,7 +104,17 @@ class ComputeAnalyticsUseCase {
             restoredCount7d = restoredCount,
             failedCount7d = failedCount,
             successRatePercent = successRate,
-            topWorkflows = topWorkflows
+            topWorkflows = topWorkflows,
+            days = (6 downTo 0).map { day ->
+                ExecutionDay(
+                    daysAgo = day,
+                    startMs = nowMs - (day + 1) * DAY_MS,
+                    endMs = nowMs - day * DAY_MS,
+                    successes = dailySuccess[day],
+                    restorations = dailyRestored[day],
+                    failures = dailyFailed[day]
+                )
+            }
         )
     }
 }

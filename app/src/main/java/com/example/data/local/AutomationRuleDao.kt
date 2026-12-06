@@ -29,7 +29,7 @@ interface AutomationRuleDao {
     suspend fun insertRule(rule: AutomationRule): Long
 
     @Update
-    suspend fun updateRule(rule: AutomationRule)
+    suspend fun updateRule(rule: AutomationRule): Int
 
     @Delete
     suspend fun deleteRule(rule: AutomationRule)

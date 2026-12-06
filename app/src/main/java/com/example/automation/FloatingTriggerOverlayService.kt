@@ -43,7 +43,13 @@ class FloatingTriggerOverlayService : Service() {
                 putExtra(EXTRA_RULE_NAME, ruleName)
                 putExtra(EXTRA_QUICK_REPLY, quickReply)
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: IllegalStateException) {
+                android.util.Log.w("RoutineOverlay", "Unable to start overlay from the background", e)
+            } catch (e: SecurityException) {
+                android.util.Log.w("RoutineOverlay", "Overlay permission changed", e)
+            }
         }
 
         fun hide(context: Context) {
@@ -55,10 +61,11 @@ class FloatingTriggerOverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
     private var menuLayout: LinearLayout? = null
+    private var menuTitle: TextView? = null
     private var isMenuExpanded = false
 
     private var currentRuleId: Long = -1L
-    private var currentRuleName: String = "VpnFlow"
+    private var currentRuleName: String = "Madar"
     private var currentQuickReply: String = "أهلاً! سأرد عليك حالاً."
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -70,12 +77,22 @@ class FloatingTriggerOverlayService : Service() {
         }
 
         currentRuleId = intent?.getLongExtra(EXTRA_RULE_ID, -1L) ?: -1L
-        currentRuleName = intent?.getStringExtra(EXTRA_RULE_NAME)?.takeIf { it.isNotBlank() } ?: "VpnFlow"
+        currentRuleName = intent?.getStringExtra(EXTRA_RULE_NAME)?.takeIf { it.isNotBlank() } ?: "Madar"
         currentQuickReply = intent?.getStringExtra(EXTRA_QUICK_REPLY)?.takeIf { it.isNotBlank() }
             ?: "أهلاً! سأرد عليك حالاً."
 
         if (rootContainer == null) {
-            createOverlayView()
+            try {
+                createOverlayView()
+            } catch (e: WindowManager.BadTokenException) {
+                android.util.Log.w("RoutineOverlay", "Window manager rejected the overlay", e)
+                stopSelf()
+            } catch (e: SecurityException) {
+                android.util.Log.w("RoutineOverlay", "Overlay permission changed", e)
+                stopSelf()
+            }
+        } else {
+            menuTitle?.text = currentRuleName
         }
         return START_NOT_STICKY
     }
@@ -136,7 +153,7 @@ class FloatingTriggerOverlayService : Service() {
             setPadding(pad, pad, pad, pad)
             visibility = View.GONE
 
-            addView(buildMenuTitle(currentRuleName))
+            addView(buildMenuTitle(currentRuleName).also { menuTitle = it })
             addView(buildMenuAction("🛡️ تبديل VPN الآن / Toggle VPN") {
                 collapseMenu()
                 triggerVpnToggle()
@@ -151,7 +168,7 @@ class FloatingTriggerOverlayService : Service() {
                 cb.setPrimaryClip(ClipData.newPlainText("Quick Reply", currentQuickReply))
                 Toast.makeText(applicationContext, "تم نسخ: $currentQuickReply", Toast.LENGTH_SHORT).show()
             })
-            addView(buildMenuAction("⚙️ فتح VpnFlow") {
+            addView(buildMenuAction("⚙️ فتح مدار") {
                 collapseMenu()
                 val launch = Intent(applicationContext, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -236,7 +253,7 @@ class FloatingTriggerOverlayService : Service() {
             val logRepo = ExecutionLogRepository(db.executionLogDao())
             val rule = ruleRepo.getRuleById(currentRuleId) ?: return@launch
             if (service != null) {
-                val desired = if (AutomationRuntimeState.status.value.activeVpnRuleId == rule.id) {
+                val desired = if (VpnAutomationExecutor.isVpnTransportActive(applicationContext)) {
                     VpnDesiredState.DISCONNECT
                 } else {
                     VpnDesiredState.CONNECT

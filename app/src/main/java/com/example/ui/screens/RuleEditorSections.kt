@@ -37,12 +37,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.apps.InstalledAppInfo
+import com.example.data.apps.InstalledAppsProvider
 import com.example.data.local.TriggerType
 import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
@@ -87,6 +90,12 @@ internal fun TriggerSelectorCard(
                 selected = triggerType == TriggerType.WIFI_CONNECTED,
                 testTag = "trigger_wifi_connected",
                 onSelect = { onSelectTrigger(TriggerType.WIFI_CONNECTED) }
+            )
+            TriggerOptionRow(
+                label = if (strings.isArabic) "عند توصيل الشاحن" else "When charger is connected",
+                selected = triggerType == TriggerType.POWER_CONNECTED,
+                testTag = "trigger_power_connected",
+                onSelect = { onSelectTrigger(TriggerType.POWER_CONNECTED) }
             )
             TriggerOptionRow(
                 label = strings.triggerScheduledTime,
@@ -186,6 +195,7 @@ internal fun AutoRestoreAndBubbleCards(
     targetMediaVolumePercent: Int,
     enableDndOnOpen: Boolean,
     toggleFlashlightOnOpen: Boolean,
+    supportsFloatingBubble: Boolean,
     showFloatingBubble: Boolean,
     floatingQuickReplyText: String,
     onAutoRestoreChange: (Boolean) -> Unit,
@@ -248,26 +258,28 @@ internal fun AutoRestoreAndBubbleCards(
         }
     }
 
-    // Section 7: Contextual Floating Bubble
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    if (supportsFloatingBubble) {
+        // Section 7: Contextual Floating Bubble
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(strings.floatingBubbleSection, style = MaterialTheme.typography.titleMedium)
-            ToggleRow(strings.showFloatingBubbleToggle, showFloatingBubble, onShowFloatingBubbleChange)
-            if (showFloatingBubble) {
-                OutlinedTextField(
-                    value = floatingQuickReplyText,
-                    onValueChange = onQuickReplyTextChange,
-                    label = { Text(strings.quickReplyLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(strings.floatingBubbleSection, style = MaterialTheme.typography.titleMedium)
+                ToggleRow(strings.showFloatingBubbleToggle, showFloatingBubble, onShowFloatingBubbleChange)
+                if (showFloatingBubble) {
+                    OutlinedTextField(
+                        value = floatingQuickReplyText,
+                        onValueChange = onQuickReplyTextChange,
+                        label = { Text(strings.quickReplyLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -275,9 +287,14 @@ internal fun AutoRestoreAndBubbleCards(
 
 @Composable
 internal fun AppIconBadge(app: InstalledAppInfo) {
-    if (app.icon != null) {
+    val context = LocalContext.current.applicationContext
+    val provider = remember(context) { InstalledAppsProvider(context) }
+    val icon = produceState(app.icon, app.packageName, provider) {
+        value = app.icon ?: provider.loadIcon(app.packageName)
+    }.value
+    if (icon != null) {
         Image(
-            bitmap = app.icon,
+            bitmap = icon,
             contentDescription = app.label,
             modifier = Modifier
                 .size(36.dp)

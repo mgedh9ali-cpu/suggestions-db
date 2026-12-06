@@ -248,7 +248,7 @@ class BatteryHealthMonitor(
                     OemFamily.XIAOMI -> {
                         items += OemBatteryActionItem(
                             title = "شاومي HyperOS / MIUI: التشغيل التلقائي",
-                            detail = "فعّل «التشغيل التلقائي» (Autostart) لـ VpnFlow وتطبيق الـ VPN حتى يعملا بعد إعادة التشغيل.",
+                            detail = "فعّل «التشغيل التلقائي» (Autostart) لـ مدار وتطبيق الـ VPN حتى يعملا بعد إعادة التشغيل.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
@@ -262,7 +262,7 @@ class BatteryHealthMonitor(
                     OemFamily.SAMSUNG -> {
                         items += OemBatteryActionItem(
                             title = "سامسونج OneUI: التطبيقات التي لا تنام أبداً",
-                            detail = "أضف VpnFlow وتطبيق الـ VPN إلى «التطبيقات التي لا تدخل في السكون أبداً» من إعدادات البطارية.",
+                            detail = "أضف مدار وتطبيق الـ VPN إلى «التطبيقات التي لا تدخل في السكون أبداً» من إعدادات البطارية.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
@@ -292,7 +292,7 @@ class BatteryHealthMonitor(
                     OemFamily.HUAWEI -> {
                         items += OemBatteryActionItem(
                             title = "هواوي EMUI: إدارة تشغيل التطبيقات يدوياً",
-                            detail = "أوقف الإدارة التلقائية لـ VpnFlow وفعّل التشغيل التلقائي والثانوي والنشاط بالخلفية.",
+                            detail = "أوقف الإدارة التلقائية لـ مدار وفعّل التشغيل التلقائي والثانوي والنشاط بالخلفية.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
@@ -337,13 +337,13 @@ class BatteryHealthMonitor(
                     OemFamily.XIAOMI -> {
                         items += OemBatteryActionItem(
                             title = "Xiaomi HyperOS / MIUI: Autostart",
-                            detail = "Enable Autostart for both VpnFlow and your VPN client so background triggers survive.",
+                            detail = "Enable Autostart for both Madar and your VPN client so background triggers survive.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
                         items += OemBatteryActionItem(
                             title = "Xiaomi: 'No restrictions' & Recents Lock",
-                            detail = "Set Battery saver to 'No restrictions' in App Info and lock VpnFlow in Recent Apps.",
+                            detail = "Set Battery saver to 'No restrictions' in App Info and lock Madar in Recent Apps.",
                             isWarning = false,
                             actionType = BatterySettingsAction.APP_DETAILS
                         )
@@ -351,7 +351,7 @@ class BatteryHealthMonitor(
                     OemFamily.SAMSUNG -> {
                         items += OemBatteryActionItem(
                             title = "Samsung OneUI: Never Sleeping Apps",
-                            detail = "Add VpnFlow and your VPN app to 'Never sleeping apps' under Background usage limits.",
+                            detail = "Add Madar and your VPN app to 'Never sleeping apps' under Background usage limits.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
@@ -365,7 +365,7 @@ class BatteryHealthMonitor(
                     OemFamily.OPPO_REALME -> {
                         items += OemBatteryActionItem(
                             title = "Oppo / Realme / OnePlus ColorOS",
-                            detail = "Enable 'Allow background activity' and 'Allow auto-launch', then lock VpnFlow in Recents.",
+                            detail = "Enable 'Allow background activity' and 'Allow auto-launch', then lock Madar in Recents.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )
@@ -373,7 +373,7 @@ class BatteryHealthMonitor(
                     OemFamily.VIVO -> {
                         items += OemBatteryActionItem(
                             title = "Vivo FuntouchOS: High Background Power",
-                            detail = "Enable Autostart in iManager and choose 'High background power usage' for VpnFlow.",
+                            detail = "Enable Autostart in iManager and choose 'High background power usage' for Madar.",
                             isWarning = true,
                             actionType = BatterySettingsAction.OEM_AUTOSTART
                         )

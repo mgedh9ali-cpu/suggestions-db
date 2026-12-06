@@ -14,10 +14,9 @@ import com.example.automation.BatteryHealthMonitor
 import com.example.automation.BatterySettingsAction
 import com.example.automation.DeviceHealthStatus
 import com.example.automation.EngineStatusSnapshot
-import com.example.automation.FlashlightHelper
 import com.example.automation.OemCompatibilityManager
 import com.example.automation.PinnedShortcutHelper
-import com.example.automation.StateSnapshotManager
+import com.example.automation.RoutineRunner
 import com.example.automation.SystemBatteryTelemetry
 import com.example.automation.VpnDesiredState
 import com.example.automation.VpnMonitorForegroundService
@@ -36,7 +35,6 @@ import com.example.data.repository.AutomationRuleRepository
 import com.example.data.repository.ExecutionLogRepository
 import com.example.data.repository.NotificationRuleRepository
 import com.example.data.share.WorkflowShareManager
-import com.example.data.templates.StarterTemplateItem
 import com.example.domain.usecase.ComputeAnalyticsUseCase
 import com.example.domain.usecase.PanicModeResult
 import com.example.domain.usecase.PanicModeUseCase
@@ -45,12 +43,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -90,7 +90,7 @@ class DashboardViewModel @Inject constructor(
     private val appsProvider: InstalledAppsProvider,
     val oemManager: OemCompatibilityManager,
     val batteryHealthMonitor: BatteryHealthMonitor,
-    private val stateSnapshotManager: StateSnapshotManager,
+    private val routineRunner: RoutineRunner,
     private val aiRepository: AiAutomationRepository,
     private val audioRecorder: AudioRecorderHelper,
     private val computeAnalyticsUseCase: ComputeAnalyticsUseCase,
@@ -120,7 +120,7 @@ class DashboardViewModel @Inject constructor(
         )
 
     val analyticsSummary: StateFlow<VpnFlowAnalyticsSummary> =
-        combine(rules, executionLogs) { currentRules, currentLogs ->
+        combine(rules, logRepository.observeReportLogs()) { currentRules, currentLogs ->
             computeAnalyticsUseCase(currentRules, currentLogs)
         }
             .flowOn(Dispatchers.Default)
@@ -149,42 +149,55 @@ class DashboardViewModel @Inject constructor(
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
 
-    private val _isLoadingApps = MutableStateFlow(false)
+    private val _isLoadingApps = MutableStateFlow(true)
+    private var installedAppsRequested = false
     val isLoadingApps: StateFlow<Boolean> = _isLoadingApps.asStateFlow()
 
     private val _deviceHealth = MutableStateFlow(oemManager.inspectDeviceHealth())
     val deviceHealth: StateFlow<DeviceHealthStatus> = _deviceHealth.asStateFlow()
 
-    private val _batteryTelemetry = MutableStateFlow(batteryHealthMonitor.inspect())
-    val batteryTelemetry: StateFlow<SystemBatteryTelemetry> = _batteryTelemetry.asStateFlow()
+    private val _batteryTelemetry = MutableStateFlow<SystemBatteryTelemetry?>(null)
+    val batteryTelemetry: StateFlow<SystemBatteryTelemetry?> = _batteryTelemetry.asStateFlow()
 
     private val _homeVoiceState = MutableStateFlow<HomeVoiceUiState>(HomeVoiceUiState.Idle)
     val homeVoiceState: StateFlow<HomeVoiceUiState> = _homeVoiceState.asStateFlow()
 
     init {
-        refreshInstalledApps()
-        refreshDeviceHealth()
         syncForegroundService()
     }
 
-    fun refreshInstalledApps() {
+    fun ensureInstalledApps() {
+        if (installedAppsRequested) return
+        installedAppsRequested = true
         viewModelScope.launch {
             _isLoadingApps.value = true
-            _installedApps.value = withContext(Dispatchers.IO) {
-                appsProvider.loadLaunchableApps()
+            try {
+                _installedApps.value = appsProvider.loadLaunchableApps()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to read launchable apps", e)
+                installedAppsRequested = false
+            } finally {
+                _isLoadingApps.value = false
             }
-            _isLoadingApps.value = false
         }
     }
 
+    private var healthRefresh: Job? = null
     fun refreshDeviceHealth() {
-        _deviceHealth.value = oemManager.inspectDeviceHealth()
-        _batteryTelemetry.value = batteryHealthMonitor.inspect()
+        if (healthRefresh?.isActive == true) return
+        healthRefresh = viewModelScope.launch {
+            _deviceHealth.value = withContext(Dispatchers.IO) { oemManager.inspectDeviceHealth() }
+        }
     }
 
+    private var batteryRefresh: Job? = null
     fun refreshBatteryTelemetry() {
-        _batteryTelemetry.value = batteryHealthMonitor.inspect()
-        _deviceHealth.value = oemManager.inspectDeviceHealth()
+        if (batteryRefresh?.isActive == true) return
+        batteryRefresh = viewModelScope.launch {
+            _batteryTelemetry.value = withContext(Dispatchers.IO) { batteryHealthMonitor.inspect() }
+        }
     }
 
     fun executeBatteryAction(action: BatterySettingsAction): Boolean {
@@ -193,9 +206,10 @@ class DashboardViewModel @Inject constructor(
 
     fun syncForegroundService() {
         viewModelScope.launch {
-            val master = preferencesRepository.isMasterEnabledSync()
-            if (master) {
-                VpnMonitorForegroundService.start(appContext)
+            combine(ruleRepository.allRules, preferencesRepository.preferencesFlow) { rules, prefs ->
+                prefs.masterAutomationEnabled && rules.any { VpnMonitorForegroundService.needsBackgroundMonitor(it) }
+            }.distinctUntilChanged().collect { needed ->
+                if (needed) VpnMonitorForegroundService.startIfNeeded(appContext)
             }
         }
     }
@@ -204,7 +218,7 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.setMasterEnabled(enabled)
             if (enabled) {
-                VpnMonitorForegroundService.start(appContext)
+                VpnMonitorForegroundService.startIfNeeded(appContext)
             } else {
                 VpnMonitorForegroundService.stop(appContext)
             }
@@ -224,10 +238,18 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun saveRule(rule: AutomationRule, onSaved: () -> Unit = {}) {
+    fun saveRule(rule: AutomationRule, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            ruleRepository.saveRule(rule)
-            onSaved()
+            try {
+                ruleRepository.saveRule(rule)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to save routine", e)
+                onResult(false)
+                return@launch
+            }
+            onResult(true)
         }
     }
 
@@ -252,84 +274,65 @@ class DashboardViewModel @Inject constructor(
 
     suspend fun getRuleById(id: Long): AutomationRule? = ruleRepository.getRuleById(id)
 
-    fun testRuleExecution(rule: AutomationRule, desiredState: VpnDesiredState, onUnavailable: () -> Unit) {
-        viewModelScope.launch {
-            if (desiredState == VpnDesiredState.CONNECT) {
-                stateSnapshotManager.applyAndSnapshotForRule(rule)
-                if (rule.toggleFlashlightOnOpen) {
-                    FlashlightHelper.setFlashlight(appContext, true)
-                }
-            } else {
-                if (rule.autoRestoreState) {
-                    stateSnapshotManager.restoreSnapshotIfPresent(rule.id)
-                }
-                if (rule.toggleFlashlightOnOpen) {
-                    FlashlightHelper.setFlashlight(appContext, false)
-                }
-            }
+    private val _runningRuleId = MutableStateFlow<Long?>(null)
+    val runningRuleId = _runningRuleId.asStateFlow()
+    private val _restorableRuleId = MutableStateFlow<Long?>(null)
+    val restorableRuleId = _restorableRuleId.asStateFlow()
 
-            if (rule.vpnAppPackage.isNotBlank()) {
-                val service = AppMonitorAccessibilityService.ServiceRef.current
-                if (service == null) {
-                    logRepository.log(
-                        workflowName = rule.ruleName,
-                        actionType = "Manual Run",
-                        status = ExecutionStatus.FAILED,
-                        detailMessage = "Accessibility service is disabled.",
-                        failedReasonCode = FailedReasonCode.ACCESSIBILITY_OFF
-                    )
-                    onUnavailable()
-                    return@launch
-                }
-                service.triggerManualExecution(rule, desiredState)
-            } else {
-                logRepository.log(
-                    workflowName = rule.ruleName,
-                    actionType = if (desiredState == VpnDesiredState.CONNECT) "Manual Run" else "Manual Stop",
-                    status = ExecutionStatus.SUCCESS,
-                    detailMessage = "Executed non-VPN shortcut '${rule.ruleName}'."
-                )
-            }
+    fun retryBackgroundMonitor() {
+        viewModelScope.launch { VpnMonitorForegroundService.startIfNeeded(appContext) }
+    }
+
+    fun setDarkThemeOverride(dark: Boolean?) {
+        viewModelScope.launch { preferencesRepository.setDarkThemeOverride(dark) }
+    }
+
+    fun testRuleExecution(
+        rule: AutomationRule,
+        desiredState: VpnDesiredState,
+        onResult: (String, Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val arabic = preferences.value.isArabic
+            val (message, canFix) = executeManualRule(rule, desiredState, arabic)
+            onResult(message, canFix)
         }
     }
 
-    fun installStarterTemplate(
-        template: StarterTemplateItem,
-        isArabic: Boolean,
-        onDone: () -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            if (template.isNotificationTemplate) {
-                template.buildNotificationRule()?.let { notifRule ->
-                    notificationRuleRepository.saveRule(notifRule)
-                    logRepository.log(
-                        workflowName = notifRule.ruleName,
-                        actionType = "Template Installed",
-                        status = ExecutionStatus.SUCCESS,
-                        detailMessage = "Installed notification template: ${notifRule.ruleName}"
-                    )
-                }
-            } else {
-                val apps = _installedApps.value
-                val matchedTargets = apps.filter { app ->
-                    val hay = "${app.label} ${app.packageName}".lowercase()
-                    template.appHints.any { hint -> hay.contains(hint.lowercase()) }
-                }.map { it.packageName }
-                val vpnApp = apps.firstOrNull { it.isLikelyVpn }
-                template.buildAutomationRule(matchedTargets, vpnApp)?.let { rule ->
-                    val localizedRule = rule.copy(
-                        ruleName = if (isArabic) template.titleAr else template.titleEn
-                    )
-                    ruleRepository.saveRule(localizedRule)
-                    logRepository.log(
-                        workflowName = localizedRule.ruleName,
-                        actionType = "Template Installed",
-                        status = ExecutionStatus.SUCCESS,
-                        detailMessage = "Installed automation template: ${localizedRule.ruleName}"
-                    )
-                }
+    private data class ManualRunResult(val message: String, val canFix: Boolean, val succeeded: Boolean)
+
+    private suspend fun executeManualRule(
+        rule: AutomationRule,
+        desiredState: VpnDesiredState,
+        arabic: Boolean
+    ): ManualRunResult {
+        if (!_runningRuleId.compareAndSet(null, rule.id)) {
+            return ManualRunResult(if (arabic) "يوجد روتين قيد التنفيذ." else "A routine is already running.", false, false)
+        }
+        try {
+            val needsAccess = rule.vpnAppPackage.isNotBlank() &&
+                AppMonitorAccessibilityService.ServiceRef.current == null
+            val needsBrightness = desiredState == VpnDesiredState.CONNECT &&
+                rule.targetBrightnessPercent != null && !oemManager.isWriteSettingsGranted()
+            val needsDnd = desiredState == VpnDesiredState.CONNECT &&
+                rule.enableDndOnOpen && !oemManager.isDndPolicyGranted()
+            val success = if (needsAccess || needsBrightness || needsDnd) false else {
+                routineRunner.run(rule, desiredState, "Manual Shortcut")
             }
-            onDone()
+            val message = when {
+                needsAccess -> if (arabic) "فعّل إذن إمكانية الوصول لتشغيل VPN." else "Enable Accessibility to run the VPN action."
+                needsBrightness -> if (arabic) "امنح إذن تعديل إعدادات النظام لتغيير السطوع." else "Allow modifying system settings to change brightness."
+                needsDnd -> if (arabic) "امنح إذن عدم الإزعاج لتشغيل الروتين." else "Allow Do Not Disturb access to run this routine."
+                !success -> if (arabic) "تعذّر إكمال «${rule.ruleName}». راجع سجل التنفيذ." else "Could not complete ${rule.ruleName}. Check the execution log."
+                desiredState == VpnDesiredState.DISCONNECT -> if (arabic) "تم إيقاف «${rule.ruleName}»." else "${rule.ruleName} stopped."
+                else -> if (arabic) "تم تشغيل «${rule.ruleName}»." else "${rule.ruleName} ran."
+            }
+            preferencesRepository.setLastActionSummary(message)
+            return ManualRunResult(message, needsAccess || needsBrightness || needsDnd, success)
+        } finally {
+            if (routineRunner.hasSnapshot(rule.id)) _restorableRuleId.value = rule.id
+            else if (_restorableRuleId.value == rule.id) _restorableRuleId.value = null
+            _runningRuleId.value = null
         }
     }
 
@@ -400,14 +403,14 @@ class DashboardViewModel @Inject constructor(
         return oemManager.fixPermissionByReasonCode(reasonCode)
     }
 
-    fun pinShortcut(rule: AutomationRule, isArabic: Boolean): Boolean {
-        return PinnedShortcutHelper.pinRuleToHomeScreen(appContext, rule, isArabic)
+    fun pinShortcut(rule: AutomationRule): Boolean {
+        return PinnedShortcutHelper.pinRuleToHomeScreen(appContext, rule)
     }
 
     fun resolveAppLabel(pkg: String): String {
         if (pkg.isBlank()) return ""
         return _installedApps.value.firstOrNull { it.packageName == pkg }?.label
-            ?: appsProvider.getAppLabel(pkg)
+            ?: pkg
     }
 
     fun startHomeVoiceCommand() {
@@ -417,6 +420,10 @@ class DashboardViewModel @Inject constructor(
         } else {
             HomeVoiceUiState.Error("Unable to initialize microphone recorder.")
         }
+    }
+
+    fun stopRecordingOnBackground() {
+        if (_homeVoiceState.value is HomeVoiceUiState.Recording) cancelHomeVoiceCommand()
     }
 
     fun cancelHomeVoiceCommand() {
@@ -486,7 +493,6 @@ class DashboardViewModel @Inject constructor(
                             action = interpretation.ruleAction,
                             transcript = transcript,
                             isArabic = isArabic,
-                            assistantMessage = interpretation.assistantMessage,
                             onAccessibilityNeeded = onAccessibilityNeeded
                         )
                     }
@@ -576,61 +582,32 @@ class DashboardViewModel @Inject constructor(
         action: VoiceRuleAction,
         transcript: String,
         isArabic: Boolean,
-        assistantMessage: String,
         onAccessibilityNeeded: () -> Unit
     ) {
-        when (action) {
-            VoiceRuleAction.ENABLE -> {
-                ruleRepository.setRuleEnabled(rule.id, true)
-                logRepository.log(rule.ruleName, "Voice Enable", ExecutionStatus.SUCCESS, transcript)
-            }
-            VoiceRuleAction.DISABLE -> {
-                ruleRepository.setRuleEnabled(rule.id, false)
-                logRepository.log(rule.ruleName, "Voice Disable", ExecutionStatus.SUCCESS, transcript)
-            }
-            VoiceRuleAction.TOGGLE -> {
-                val nextEnabled = !rule.isEnabled
-                ruleRepository.setRuleEnabled(rule.id, nextEnabled)
-                if (nextEnabled) {
-                    testRuleExecution(rule, VpnDesiredState.CONNECT, onAccessibilityNeeded)
-                } else {
-                    testRuleExecution(rule, VpnDesiredState.DISCONNECT, onAccessibilityNeeded)
-                }
-            }
-            VoiceRuleAction.CONNECT -> {
-                if (!rule.isEnabled) {
-                    ruleRepository.setRuleEnabled(rule.id, true)
-                }
-                if (rule.vpnAppPackage.isNotBlank() && AppMonitorAccessibilityService.ServiceRef.current == null) {
-                    logRepository.log(
-                        workflowName = rule.ruleName,
-                        actionType = "Voice Connect",
-                        status = ExecutionStatus.FAILED,
-                        detailMessage = "Accessibility service disabled for voice trigger.",
-                        failedReasonCode = FailedReasonCode.ACCESSIBILITY_OFF
-                    )
-                    _homeVoiceState.value = HomeVoiceUiState.Error(
-                        message = if (isArabic) "خدمة إمكانية الوصول مطلوبة لتشغيل الـ VPN." else "Accessibility Service is needed to toggle VPN.",
-                        transcript = transcript
-                    )
-                    onAccessibilityNeeded()
-                    return
-                }
-                testRuleExecution(rule, VpnDesiredState.CONNECT, onAccessibilityNeeded)
-            }
-            VoiceRuleAction.DISCONNECT -> {
-                testRuleExecution(rule, VpnDesiredState.DISCONNECT, onAccessibilityNeeded)
-            }
+        val executeState = when (action) {
+            VoiceRuleAction.CONNECT -> VpnDesiredState.CONNECT
+            VoiceRuleAction.DISCONNECT -> VpnDesiredState.DISCONNECT
+            else -> null
         }
-
-        val summary = assistantMessage.ifBlank {
-            if (isArabic) "تم تنفيذ (${action.name}) على اختصار: ${rule.ruleName}"
-            else "Executed ${action.name} on shortcut: ${rule.ruleName}"
+        if (executeState != null) {
+            val (message, canFix, succeeded) = executeManualRule(rule, executeState, isArabic)
+            if (canFix) onAccessibilityNeeded()
+            _homeVoiceState.value = if (succeeded) {
+                HomeVoiceUiState.Success(transcript, message)
+            } else {
+                HomeVoiceUiState.Error(message, transcript)
+            }
+            return
         }
-        _homeVoiceState.value = HomeVoiceUiState.Success(
-            transcript = transcript,
-            summary = summary
-        )
+        val enabled = action == VoiceRuleAction.ENABLE ||
+            (action == VoiceRuleAction.TOGGLE && !rule.isEnabled)
+        ruleRepository.setRuleEnabled(rule.id, enabled)
+        val summary = if (enabled) {
+            if (isArabic) "تم تفعيل «${rule.ruleName}»." else "${rule.ruleName} enabled."
+        } else {
+            if (isArabic) "تم تعطيل «${rule.ruleName}»." else "${rule.ruleName} disabled."
+        }
+        _homeVoiceState.value = HomeVoiceUiState.Success(transcript, summary)
     }
 
     override fun onCleared() {

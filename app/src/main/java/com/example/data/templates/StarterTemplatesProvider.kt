@@ -3,6 +3,7 @@ package com.example.data.templates
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
 import com.example.data.local.NotificationRuleEntity
+import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
 
 data class StarterTemplateItem(
@@ -21,7 +22,92 @@ data class StarterTemplateItem(
 
 object StarterTemplatesProvider {
 
+    fun buildEditableDraft(
+        template: StarterTemplateItem,
+        apps: List<InstalledAppInfo>,
+        isArabic: Boolean
+    ): AutomationRule? {
+        val targets = apps.filter { app ->
+            !app.isLikelyVpn && template.appHints.any { hint ->
+                app.label.contains(hint, ignoreCase = true) || app.packageName.contains(hint, ignoreCase = true)
+            }
+        }.map { it.packageName }
+        val draft = template.buildAutomationRule(targets, null) ?: return null
+        val vpn = if (draft.vpnAppPackage.isNotBlank()) apps.filter { it.isLikelyVpn }.singleOrNull() else null
+        return draft.copy(
+            ruleName = if (isArabic) template.titleAr else template.titleEn,
+            targetAppPackages = targets,
+            vpnAppPackage = vpn?.packageName.orEmpty(),
+            vpnAppLabel = vpn?.label.orEmpty()
+        )
+    }
+
     fun getTemplates(): List<StarterTemplateItem> = listOf(
+        StarterTemplateItem(
+            id = "tpl_study_mode",
+            titleAr = "وضع الدراسة",
+            titleEn = "Study mode",
+            descriptionAr = "اختصار يدوي يضبط السطوع على 35٪ وصوت الوسائط على 20٪ ويفعّل عدم الإزعاج.",
+            descriptionEn = "Manual shortcut for 35% brightness, 20% media volume and Do Not Disturb.",
+            categoryAr = "الأوضاع",
+            categoryEn = "Modes",
+            buildAutomationRule = { _, _ ->
+                AutomationRule(
+                    ruleName = "Study mode",
+                    triggerType = TriggerType.MANUAL_SHORTCUT.key,
+                    targetAppPackages = emptyList(),
+                    vpnAppPackage = "",
+                    vpnAppLabel = "",
+                    targetBrightnessPercent = 35,
+                    targetMediaVolumePercent = 20,
+                    enableDndOnOpen = true
+                )
+            }
+        ),
+        StarterTemplateItem(
+            id = "tpl_evening_mode",
+            titleAr = "تهيئة المساء",
+            titleEn = "Evening wind-down",
+            descriptionAr = "كل يوم الساعة 10 مساءً، يخفض سطوع الشاشة وصوت الوسائط.",
+            descriptionEn = "Lowers display brightness and media volume every day at 10 p.m.",
+            categoryAr = "الأوضاع",
+            categoryEn = "Modes",
+            buildAutomationRule = { _, _ ->
+                AutomationRule(
+                    ruleName = "Evening wind-down",
+                    triggerType = TriggerType.SCHEDULED_TIME.key,
+                    scheduledHour = 22,
+                    scheduledMinute = 0,
+                    targetAppPackages = emptyList(),
+                    vpnAppPackage = "",
+                    vpnAppLabel = "",
+                    autoRestoreState = false,
+                    targetBrightnessPercent = 20,
+                    targetMediaVolumePercent = 15
+                )
+            }
+        ),
+        StarterTemplateItem(
+            id = "tpl_charging_mode",
+            titleAr = "روتين الشحن",
+            titleEn = "Charging routine",
+            descriptionAr = "يخفّض السطوع وصوت الوسائط عند توصيل الشاحن.",
+            descriptionEn = "Lowers brightness and media volume when power is connected.",
+            categoryAr = "الأوضاع",
+            categoryEn = "Modes",
+            buildAutomationRule = { _, _ ->
+                AutomationRule(
+                    ruleName = "Charging routine",
+                    triggerType = TriggerType.POWER_CONNECTED.key,
+                    targetAppPackages = emptyList(),
+                    vpnAppPackage = "",
+                    vpnAppLabel = "",
+                    autoRestoreState = false,
+                    targetBrightnessPercent = 30,
+                    targetMediaVolumePercent = 25
+                )
+            }
+        ),
         StarterTemplateItem(
             id = "tpl_telegram_vpn",
             titleAr = "حماية تيليغرام وتيك توك بالـ VPN",
@@ -79,8 +165,8 @@ object StarterTemplatesProvider {
         ),
         StarterTemplateItem(
             id = "tpl_gaming_focus",
-            titleAr = "وضع الألعاب والتركيز + العيون الذكية",
-            titleEn = "Gaming Focus + Gemini Vision",
+            titleAr = "وضع الألعاب والتركيز",
+            titleEn = "Gaming focus",
             descriptionAr = "يفعّل عدم الإزعاج ويرفع صوت الوسائط إلى 80% مع إظهار القائمة العائمة، ويستعيد كل الإعدادات بعد الإغلاق.",
             descriptionEn = "Enables DND, sets media volume to 80%, shows quick floating bubble, and restores state on exit.",
             categoryAr = "الألعاب",
@@ -97,7 +183,7 @@ object StarterTemplatesProvider {
                     disconnectOnClose = vpn != null,
                     autoReturnToTarget = true,
                     delayMs = 2000L,
-                    strategy = VpnExecutionStrategy.GEMINI_VISION_CLICK,
+                    strategy = VpnExecutionStrategy.SMART_UI_CLICK,
                     autoRestoreState = true,
                     enableDndOnOpen = true,
                     targetMediaVolumePercent = 80,
@@ -118,6 +204,7 @@ object StarterTemplatesProvider {
                 NotificationRuleEntity(
                     ruleName = "نسخ أكواد OTP تلقائياً",
                     sourceAppPackage = "*",
+                    isEnabled = false,
                     keywordOrRegex = "\\b\\d{4,6}\\b",
                     extractOtpToClipboard = true,
                     autoReplyEnabled = false,
@@ -128,21 +215,22 @@ object StarterTemplatesProvider {
         ),
         StarterTemplateItem(
             id = "tpl_smart_autoreply",
-            titleAr = "الرد التلقائي الذكي أثناء القيادة أو الدراسة",
-            titleEn = "Smart Driving / Study Auto-Reply",
-            descriptionAr = "يرد تلقائياً عبر Gemini على رسائل واتساب وتيليغرام بأسلوب مهذب ومناسب لسياق الرسالة.",
-            descriptionEn = "Uses Gemini to send polite, context-aware replies on WhatsApp & Telegram notifications.",
+            titleAr = "الرد التلقائي أثناء القيادة أو الدراسة",
+            titleEn = "Driving / study auto-reply",
+            descriptionAr = "يرسل ردًا ثابتًا على إشعارات الرسائل التي تدعم الرد المباشر.",
+            descriptionEn = "Sends a fixed reply to message notifications that support direct replies.",
             categoryAr = "رد تلقائي",
             categoryEn = "Auto-Reply",
             isNotificationTemplate = true,
             buildNotificationRule = {
                 NotificationRuleEntity(
-                    ruleName = "الرد الذكي عبر Gemini",
+                    ruleName = "الرد التلقائي أثناء الانشغال",
                     sourceAppPackage = "*",
+                    isEnabled = false,
                     keywordOrRegex = "",
                     extractOtpToClipboard = false,
                     autoReplyEnabled = true,
-                    useGeminiSmartReply = true,
+                    useGeminiSmartReply = false,
                     staticReplyTemplate = "أنا مشغول حالياً بالقيادة أو الدراسة، سأتواصل معك قريباً."
                 )
             }

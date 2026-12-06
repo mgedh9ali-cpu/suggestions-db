@@ -20,7 +20,7 @@ class AutomationRuleRepository(private val dao: AutomationRuleDao) {
         return if (rule.id == 0L) {
             dao.insertRule(rule)
         } else {
-            dao.updateRule(rule)
+            check(dao.updateRule(rule) == 1) { "The routine no longer exists." }
             rule.id
         }
     }

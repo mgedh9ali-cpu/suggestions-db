@@ -38,8 +38,17 @@ data class GeneratedRuleDraft(
     val autoReturnToTarget: Boolean,
     val delayMs: Long,
     val strategy: VpnExecutionStrategy,
-    val explanation: String
-)
+    val explanation: String,
+    val brightnessPercent: Int? = null,
+    val mediaVolumePercent: Int? = null,
+    val enableDnd: Boolean = false,
+    val requiresVpn: Boolean = true
+) {
+    val canSave: Boolean
+        get() = matchedTargetApps.isNotEmpty() &&
+            if (requiresVpn) selectedVpnApp != null && (connectOnOpen || disconnectOnClose)
+            else brightnessPercent != null || mediaVolumePercent != null || enableDnd
+}
 
 enum class VoiceCommandIntentType {
     TRIGGER_RULE,
@@ -71,10 +80,10 @@ class AiAutomationRepository {
     companion object {
         private const val TAG = "AiAutomationRepository"
         const val MODEL_RULE_PARSER = "gemini-3.8-flash"
-        const val MODEL_TRANSCRIBE = "gemini-3.5-transcribe"
+        const val MODEL_TRANSCRIBE = MODEL_RULE_PARSER
         const val MODEL_TTS = "gemini-3.8-flash-tts"
-        const val MODEL_LIVE = "gemini-3.8-live"
-        const val MODEL_HIGH_THINKING = "gemini-4-carbon"
+        const val MODEL_LIVE = "gemini-3.1-flash-live-preview"
+        const val MODEL_HIGH_THINKING = "gemini-4-hydrogen"
     }
 
     private val ruleSchema = Schema.obj(
@@ -85,7 +94,7 @@ class AiAutomationRepository {
                 description = "List of target app names or package names mentioned (e.g., Telegram, TikTok, Instagram)"
             ),
             "vpnAppNameOrPackage" to Schema.string(
-                description = "VPN app name or package mentioned (e.g., WireGuard, ProtonVPN, Cloudflare WARP), or 'auto'"
+                description = "VPN app name, 'auto' if the user requests VPN without naming a client, or 'none' if VPN was not requested"
             ),
             "connectOnOpen" to Schema.boolean(description = "Connect VPN when target app opens"),
             "disconnectOnClose" to Schema.boolean(description = "Disconnect VPN when leaving target app"),
@@ -95,7 +104,10 @@ class AiAutomationRepository {
                 values = listOf("SMART_UI_CLICK", "DIRECT_INTENT", "QUICK_SETTINGS_TILE"),
                 description = "Execution strategy"
             ),
-            "explanation" to Schema.string(description = "Short friendly confirmation summary in user's language")
+            "brightnessPercent" to Schema.integer(description = "Explicit display brightness from 0 to 100, or -1 if absent"),
+            "mediaVolumePercent" to Schema.integer(description = "Explicit media volume from 0 to 100, or -1 if absent"),
+            "enableDnd" to Schema.boolean(description = "True only if the user explicitly asks to enable Do Not Disturb"),
+            "explanation" to Schema.string(description = "Short confirmation summary in user's language")
         )
     )
 
@@ -105,6 +117,8 @@ class AiAutomationRepository {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = ruleSchema
+                maxOutputTokens = 800
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             },
             systemInstruction = content {
                 text(
@@ -112,6 +126,9 @@ class AiAutomationRepository {
                         "automation requests into structured JSON matching the schema. " +
                         "Map Arabic app names like تيليغرام/تليجرام to Telegram, تيك توك to TikTok, " +
                         "انستقرام to Instagram, يوتيوب to YouTube, واتساب to WhatsApp, وايرغارد to WireGuard. " +
+                        "Only create app-open routines. Include only explicitly requested actions. " +
+                        "For a device-settings-only routine use 'none' as VPN and both VPN toggles false. " +
+                        "If the request is unsupported or ambiguous, return no actions and explain. " +
                         "Always respond with valid JSON matching the schema."
                 )
             }
@@ -135,7 +152,6 @@ class AiAutomationRepository {
         )
     }
 
-    // High-thinking model: gemini-4-carbon with ThinkingLevel.HIGH and NO maxOutputTokens
     private val highThinkingModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = MODEL_HIGH_THINKING,
@@ -235,7 +251,7 @@ class AiAutomationRepository {
             },
             systemInstruction = content {
                 text(
-                    "You are VpnFlow's voice command router for Android VPN & app automation. " +
+                    "You are Madar's voice command router for Android VPN & app automation. " +
                         "Given a spoken command (Arabic or English), the user's saved rules, and installed apps: " +
                         "1) Choose TRIGGER_RULE if the user asks to run, start, connect, stop, disconnect, enable, disable, or toggle an existing rule (e.g., 'شغّل اختصار تيليغرام', 'activate Telegram VPN', 'stop reading rule'). Pick the closest existing rule name in matchedRuleName and choose CONNECT/DISCONNECT/ENABLE/DISABLE/TOGGLE. " +
                         "2) Choose CREATE_RULE if the user describes a new automation (e.g., 'لما افتح تيك توك شغل وايرغارد', 'create a rule for YouTube with ProtonVPN'). Map Arabic app names to standard names. " +
@@ -299,15 +315,9 @@ class AiAutomationRepository {
         userPrompt: String,
         installedApps: List<InstalledAppInfo>
     ): GeneratedRuleDraft {
-        val availableAppsSummary = installedApps.take(60).joinToString(", ") {
-            "${it.label} (${it.packageName}${if (it.isLikelyVpn) " [VPN]" else ""})"
-        }
-        val prompt = buildString {
-            appendLine("User request: $userPrompt")
-            appendLine("Installed apps on device: $availableAppsSummary")
-        }
-
-        val response = withTimeout(60_000L) {
+        val prompt = "User request: ${userPrompt.take(1_200)}"
+        // Resolve names against the installed package list after generation.
+        val response = withTimeout(18_000L) {
             ruleCreatorModel.generateContent(prompt)
         }
         val jsonText = response.text ?: throw IllegalStateException("Empty AI response")
@@ -323,10 +333,11 @@ class AiAutomationRepository {
                 }
             }
         }
-        val vpnHint = json.optString("vpnAppNameOrPackage", "auto")
-        val connectOnOpen = json.optBoolean("connectOnOpen", true)
-        val disconnectOnClose = json.optBoolean("disconnectOnClose", true)
-        val autoReturn = json.optBoolean("autoReturnToTarget", true)
+        val vpnHint = json.optString("vpnAppNameOrPackage", "none").trim()
+        val requiresVpn = vpnHint.isNotBlank() && !vpnHint.equals("none", ignoreCase = true)
+        val connectOnOpen = requiresVpn && json.optBoolean("connectOnOpen")
+        val disconnectOnClose = requiresVpn && json.optBoolean("disconnectOnClose")
+        val autoReturn = requiresVpn && json.optBoolean("autoReturnToTarget", true)
         val delayMs = json.optLong("delayMs", 1500L).coerceIn(300L, 10_000L)
         val strategy = VpnExecutionStrategy.fromKey(json.optString("strategy"))
         val explanation = json.optString("explanation")
@@ -346,12 +357,10 @@ class AiAutomationRepository {
         }
 
         val vpnCandidates = installedApps.filter { it.isLikelyVpn }
-        val selectedVpn = if (vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank()) {
-            vpnCandidates.firstOrNull()
-        } else {
-            findBestAppMatch(vpnHint, vpnCandidates)
-                ?: findBestAppMatch(vpnHint, installedApps)
-                ?: vpnCandidates.firstOrNull()
+        val selectedVpn = when {
+            !requiresVpn -> null
+            vpnHint.equals("auto", ignoreCase = true) -> vpnCandidates.singleOrNull()
+            else -> findBestAppMatch(vpnHint, vpnCandidates)
         }
 
         return GeneratedRuleDraft(
@@ -364,7 +373,11 @@ class AiAutomationRepository {
             autoReturnToTarget = autoReturn,
             delayMs = delayMs,
             strategy = strategy,
-            explanation = explanation
+            explanation = explanation,
+            brightnessPercent = json.optInt("brightnessPercent", -1).takeIf { it in 0..100 },
+            mediaVolumePercent = json.optInt("mediaVolumePercent", -1).takeIf { it in 0..100 },
+            enableDnd = json.optBoolean("enableDnd"),
+            requiresVpn = requiresVpn
         )
     }
 
@@ -490,6 +503,11 @@ class AiAutomationRepository {
             }
     }
 
+    suspend fun checkTextConnection() = withTimeout(15_000L) {
+        val response = transcribeModel.generateContent("Reply with the single word OK.")
+        check(!response.text.isNullOrBlank()) { "Gemini returned no text." }
+    }
+
     suspend fun transcribeMicrophoneAudio(wavBytes: ByteArray, isArabicPreferred: Boolean): String {
         val instruction = if (isArabicPreferred) {
             "Transcribe this audio accurately in the spoken language (Arabic or English). Output only the transcription text."
@@ -601,7 +619,7 @@ class AiAutomationRepository {
             ),
             systemInstruction = content {
                 text(
-                    "You are VpnFlow Voice Assistant. $langNote " +
+                    "You are Madar Voice Assistant. $langNote " +
                         "Help the user automate VPN apps when opening/closing apps and diagnose OEM battery issues. " +
                         "Current saved rules: $rulesSummary"
                 )

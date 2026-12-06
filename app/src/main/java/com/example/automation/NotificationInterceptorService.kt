@@ -6,14 +6,18 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import android.widget.Toast
 import com.example.ai.AiAutomationRepository
+import com.google.re2j.Pattern
+import com.google.re2j.PatternSyntaxException
 import com.example.data.local.AppDatabase
 import com.example.data.local.ExecutionStatus
 import com.example.data.local.NotificationRuleEntity
@@ -25,7 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
 
 class NotificationInterceptorService : NotificationListenerService() {
 
@@ -42,9 +47,12 @@ class NotificationInterceptorService : NotificationListenerService() {
     private lateinit var logRepo: ExecutionLogRepository
     private lateinit var prefsRepo: UserPreferencesRepository
     private val aiRepository = AiAutomationRepository()
+    private val workSlots = Semaphore(4)
 
     // Prevent reply loops on our own replies or rapid duplicate notifications
-    private val recentlyProcessedKeys = ConcurrentHashMap<String, Long>()
+    private val recentlyProcessedKeys = object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 256
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -66,30 +74,36 @@ class NotificationInterceptorService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        val fullBody = listOf(title, bigText.ifBlank { text }).filter { it.isNotBlank() }.joinToString(": ")
+        val fullBody = listOf(title, bigText.ifBlank { text }).filter { it.isNotBlank() }.joinToString(": ").take(4096)
         if (fullBody.isBlank()) return
 
         val dedupKey = "${sbn.key}_${fullBody.hashCode()}"
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val prevTime = recentlyProcessedKeys[dedupKey]
         if (prevTime != null && now - prevTime < 5_000L) return
+        if (!workSlots.tryAcquire()) return
         recentlyProcessedKeys[dedupKey] = now
 
         scope.launch {
-            if (!prefsRepo.isMasterEnabledSync()) return@launch
-            val rules = notificationRuleRepo.getEnabledRulesSync()
-            if (rules.isEmpty()) return@launch
-
-            for (rule in rules) {
-                if (!matchesSourceApp(rule, pkg)) continue
-                if (!matchesKeywordOrRegex(rule, fullBody)) continue
-
-                if (rule.extractOtpToClipboard) {
-                    handleOtpExtraction(rule, fullBody)
+            try {
+                if (!prefsRepo.isMasterEnabledSync()) return@launch
+                val rules = notificationRuleRepo.getEnabledRulesSync()
+                val sensitive = isSensitiveNotification(fullBody)
+                var copiedOtp = false
+                for (rule in rules) {
+                    if (!matchesSourceApp(rule, pkg)) continue
+                    val expression = rule.keywordOrRegex.trim()
+                    val match = matchExpression(expression, fullBody)
+                    if (expression.isNotEmpty() && match == null) continue
+                    if (rule.extractOtpToClipboard && sensitive && !copiedOtp) {
+                        copiedOtp = handleOtpExtraction(fullBody, match)
+                    }
+                    if (rule.autoReplyEnabled && !sensitive && handleAutoReply(
+                            rule, sbn, title.take(256), bigText.ifBlank { text }.take(4096)
+                        )) break
                 }
-                if (rule.autoReplyEnabled) {
-                    handleAutoReply(rule, notification, title, text.ifBlank { bigText })
-                }
+            } finally {
+                workSlots.release()
             }
         }
     }
@@ -99,98 +113,89 @@ class NotificationInterceptorService : NotificationListenerService() {
         return target == "*" || target.isEmpty() || pkg.equals(target, ignoreCase = true)
     }
 
-    private fun matchesKeywordOrRegex(rule: NotificationRuleEntity, content: String): Boolean {
-        val pattern = rule.keywordOrRegex.trim()
-        if (pattern.isEmpty()) return true
-        return runCatching {
-            Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(content)
-        }.getOrElse {
-            content.contains(pattern, ignoreCase = true)
+    private fun matchExpression(expression: String, content: String): String? {
+        if (expression.isEmpty()) return null
+        if (expression.length > 512) return expression.takeIf { content.contains(it, ignoreCase = true) }
+        return try {
+            val matcher = Pattern.compile(expression, Pattern.CASE_INSENSITIVE).matcher(content)
+            if (matcher.find()) matcher.group(matcher.groupCount()).orEmpty() else null
+        } catch (_: PatternSyntaxException) {
+            expression.takeIf { content.contains(it, ignoreCase = true) }
         }
     }
 
-    private suspend fun handleOtpExtraction(rule: NotificationRuleEntity, content: String) {
-        val hasOtpHint = OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) }
-        val customRegex = rule.keywordOrRegex.trim().takeIf { it.isNotEmpty() }
-        val code = if (customRegex != null) {
-            runCatching {
-                Regex(customRegex).find(content)?.groupValues?.lastOrNull()
-            }.getOrNull() ?: if (hasOtpHint) DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1) else null
-        } else if (hasOtpHint) {
-            DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1)
-        } else {
-            null
-        } ?: return
+    private fun isSensitiveNotification(content: String): Boolean =
+        OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) } &&
+            DEFAULT_OTP_REGEX.containsMatchIn(content)
+
+    private fun handleOtpExtraction(content: String, match: String?): Boolean {
+        val code = match?.takeIf(DEFAULT_OTP_REGEX::matches)
+            ?: DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1)
+            ?: return false
 
         Handler(Looper.getMainLooper()).post {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("OTP Code", code))
-            Toast.makeText(applicationContext, "OTP copied: $code", Toast.LENGTH_SHORT).show()
+            val clipboard = getSystemService(ClipboardManager::class.java) ?: return@post
+            val clip = ClipData.newPlainText("Verification code", code)
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+            runCatching { clipboard.setPrimaryClip(clip) }
         }
-
-        logRepo.log(
-            workflowName = rule.ruleName,
-            actionType = "OTP Extracted ($code)",
-            status = ExecutionStatus.SUCCESS,
-            detailMessage = "Copied verification code $code to clipboard."
-        )
-        AutomationRuntimeState.recordEvent("OTP Copied: $code")
+        return true
     }
 
     private suspend fun handleAutoReply(
         rule: NotificationRuleEntity,
-        notification: Notification,
+        posted: StatusBarNotification,
         sender: String,
         messageText: String
-    ) {
-        val actions = notification.actions ?: return
-        var replyAction: Notification.Action? = null
-        var remoteInput: RemoteInput? = null
+    ): Boolean {
+        if (rule.useGeminiSmartReply && rule.sourceAppPackage.trim() in setOf("", "*")) return false
+        val actions = posted.notification.actions ?: return false
+        val reply = actions.firstNotNullOfOrNull { action ->
+            val intent = action.actionIntent ?: return@firstNotNullOfOrNull null
+            if (intent.creatorPackage != posted.packageName) return@firstNotNullOfOrNull null
+            if (Build.VERSION.SDK_INT >= 28 &&
+                action.semanticAction !in setOf(Notification.Action.SEMANTIC_ACTION_NONE, Notification.Action.SEMANTIC_ACTION_REPLY)
+            ) return@firstNotNullOfOrNull null
+            val input = action.remoteInputs?.firstOrNull { it.allowFreeFormInput } ?: return@firstNotNullOfOrNull null
+            intent to input
+        } ?: return false
 
-        for (action in actions) {
-            val inputs = action.remoteInputs ?: continue
-            if (inputs.isNotEmpty()) {
-                replyAction = action
-                remoteInput = inputs.first()
-                break
-            }
-        }
-        if (replyAction == null || remoteInput == null) return
-
+        val fallback = rule.staticReplyTemplate.ifBlank { "I'm currently unavailable." }
         val replyBody = if (rule.useGeminiSmartReply) {
-            aiRepository.generateSmartNotificationReply(
-                senderName = sender,
-                incomingMessage = messageText,
-                fallbackTemplate = rule.staticReplyTemplate.ifBlank { "I'm busy right now, will reply soon." }
-            )
-        } else {
-            rule.staticReplyTemplate.ifBlank { "I'm currently unavailable." }
-        }
+            withTimeoutOrNull(15_000L) {
+                aiRepository.generateSmartNotificationReply(sender, messageText, fallback)
+            } ?: fallback
+        } else fallback
 
+        if (!prefsRepo.isMasterEnabledSync() || notificationRuleRepo.getEnabledRulesSync().none { it == rule }) return false
+        val (replyIntent, remoteInput) = reply
         try {
             val fillInIntent = Intent()
             val results = Bundle().apply {
                 putCharSequence(remoteInput.resultKey, replyBody)
             }
             RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillInIntent, results)
-            replyAction.actionIntent.send(this, 0, fillInIntent)
+            replyIntent.send(this, 0, fillInIntent)
 
             logRepo.log(
                 workflowName = rule.ruleName,
-                actionType = "Auto-Reply to $sender",
+                actionType = "Notification Auto-Reply",
                 status = ExecutionStatus.SUCCESS,
-                detailMessage = "Replied: \"$replyBody\""
+                detailMessage = "Reply sent."
             )
-            AutomationRuntimeState.recordEvent("Replied to $sender")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to send RemoteInput reply", e)
+            AutomationRuntimeState.recordEvent("Notification reply sent")
+        } catch (e: android.app.PendingIntent.CanceledException) {
+            Log.w(TAG, "Notification reply is no longer available", e)
             logRepo.log(
                 workflowName = rule.ruleName,
                 actionType = "Auto-Reply Failed",
                 status = ExecutionStatus.FAILED,
-                detailMessage = e.localizedMessage ?: "Unable to dispatch RemoteInput reply."
+                detailMessage = "The notification reply is no longer available."
             )
         }
+        return true
     }
 
     override fun onDestroy() {

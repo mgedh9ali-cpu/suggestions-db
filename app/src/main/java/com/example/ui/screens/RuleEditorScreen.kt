@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,6 +66,7 @@ import com.example.data.apps.InstalledAppInfo
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
 import com.example.data.local.VpnExecutionStrategy
+import com.example.data.share.WorkflowShareManager
 import com.example.ui.components.SkeletonAppPickerRow
 import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
@@ -74,6 +77,7 @@ fun RuleEditorScreen(
     existingRule: AutomationRule?,
     installedApps: List<InstalledAppInfo>,
     isLoadingApps: Boolean = false,
+    isSaving: Boolean = false,
     onSave: (AutomationRule) -> Unit,
     onBack: () -> Unit
 ) {
@@ -81,8 +85,9 @@ fun RuleEditorScreen(
     BackHandler(onBack = onBack)
 
     var ruleName by remember(existingRule) { mutableStateOf(existingRule?.ruleName ?: "") }
+    var vpnExpanded by remember(existingRule) { mutableStateOf(!existingRule?.vpnAppPackage.isNullOrBlank()) }
     var triggerType by remember(existingRule) {
-        mutableStateOf(TriggerType.fromKey(existingRule?.triggerType))
+        mutableStateOf(existingRule?.let { TriggerType.fromKey(it.triggerType) } ?: TriggerType.MANUAL_SHORTCUT)
     }
     var scheduledHour by remember(existingRule) { mutableIntStateOf(existingRule?.scheduledHour ?: 22) }
     var scheduledMinute by remember(existingRule) { mutableIntStateOf(existingRule?.scheduledMinute ?: 0) }
@@ -91,8 +96,7 @@ fun RuleEditorScreen(
     }
     var selectedVpnPackage by remember(existingRule) {
         mutableStateOf(
-            existingRule?.vpnAppPackage
-                ?: installedApps.firstOrNull { it.isLikelyVpn }?.packageName.orEmpty()
+            existingRule?.vpnAppPackage.orEmpty()
         )
     }
     var connectOnOpen by remember(existingRule) { mutableStateOf(existingRule?.connectOnOpen ?: true) }
@@ -148,11 +152,104 @@ fun RuleEditorScreen(
     }
 
     Scaffold(
+        bottomBar = {
+            Surface(tonalElevation = 2.dp, modifier = Modifier.imePadding()) {
+                Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showValidationError) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = when {
+                                        ruleName.isBlank() -> if (strings.isArabic) "اكتب اسم الروتين." else "Enter a routine name."
+                                        triggerType == TriggerType.APP_OPEN_CLOSE && selectedTargetPackages.isEmpty() ->
+                                            if (strings.isArabic) "اختر تطبيقًا لتشغيل الروتين." else "Choose an app for this trigger."
+                                        else -> if (strings.isArabic) "فعّل إجراءً واحدًا على الأقل." else "Enable at least one action."
+                                    },
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
+                        Button(
+                            enabled = !isSaving,
+                            onClick = {
+                                val isAppTrigger = triggerType == TriggerType.APP_OPEN_CLOSE
+                                val vpnAction = selectedVpnPackage.isNotBlank() &&
+                                    (triggerType == TriggerType.MANUAL_SHORTCUT || connectOnOpen || (isAppTrigger && disconnectOnClose))
+                                val hasAnyAction = vpnAction || adjustBrightness || adjustVolume ||
+                                    enableDndOnOpen || toggleFlashlightOnOpen || (isAppTrigger && showFloatingBubble)
+                                val missingApps = triggerType == TriggerType.APP_OPEN_CLOSE && selectedTargetPackages.isEmpty()
+
+                                if (ruleName.isBlank() || missingApps || !hasAnyAction) {
+                                    showValidationError = true
+                                    return@Button
+                                }
+
+                                val vpnLabel = if (selectedVpnPackage.isBlank()) {
+                                    ""
+                                } else {
+                                    installedApps.firstOrNull { it.packageName == selectedVpnPackage }?.label
+                                        ?: selectedVpnPackage
+                                }
+
+                                onSave(
+                                    AutomationRule(
+                                        id = existingRule?.id ?: 0L,
+                                        ruleName = ruleName.trim(),
+                                        triggerType = triggerType.key,
+                                        scheduledHour = scheduledHour,
+                                        scheduledMinute = scheduledMinute,
+                                        targetAppPackages = selectedTargetPackages.toList(),
+                                        vpnAppPackage = selectedVpnPackage,
+                                        vpnAppLabel = vpnLabel,
+                                        connectOnOpen = connectOnOpen && selectedVpnPackage.isNotBlank(),
+                                        disconnectOnClose = isAppTrigger && disconnectOnClose && selectedVpnPackage.isNotBlank(),
+                                        autoReturnToTarget = autoReturn && selectedVpnPackage.isNotBlank(),
+                                        isEnabled = existingRule?.isEnabled ?: true,
+                                        delayMs = delayMs.roundToInt().toLong(),
+                                        strategy = strategy,
+                                        recordedTapX = recordedTapX,
+                                        recordedTapY = recordedTapY,
+                                        wireGuardTunnelName = wireGuardTunnel.trim().ifBlank { null },
+                                        autoRestoreState = autoRestoreState,
+                                        targetBrightnessPercent = if (adjustBrightness) targetBrightnessPercent else null,
+                                        enableDndOnOpen = enableDndOnOpen,
+                                        targetMediaVolumePercent = if (adjustVolume) targetMediaVolumePercent else null,
+                                        toggleFlashlightOnOpen = toggleFlashlightOnOpen,
+                                        showFloatingBubble = isAppTrigger && showFloatingBubble,
+                                        floatingQuickReplyText = floatingQuickReplyText.trim().ifBlank { null },
+                                        createdAt = existingRule?.createdAt ?: System.currentTimeMillis()
+                                    )
+                                )
+                            },
+                            contentPadding = PaddingValues(vertical = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("save_rule_button")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.saveRuleButton, style = MaterialTheme.typography.titleSmall)
+                        }
+
+                    }
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (existingRule == null) strings.ruleEditorTitleNew else strings.ruleEditorTitleEdit
+                        if ((existingRule?.id ?: 0L) == 0L) strings.ruleEditorTitleNew else strings.ruleEditorTitleEdit
                     )
                 },
                 navigationIcon = {
@@ -183,7 +280,7 @@ fun RuleEditorScreen(
                 OutlinedTextField(
                     value = ruleName,
                     onValueChange = {
-                        ruleName = it
+                        ruleName = it.take(WorkflowShareManager.MAX_RULE_NAME_LENGTH)
                         showValidationError = false
                     },
                     label = { Text(strings.ruleNameLabel) },
@@ -194,7 +291,10 @@ fun RuleEditorScreen(
                         .testTag("rule_name_input")
                 )
 
-                // 1. Trigger Type
+                Text(
+                    if (strings.isArabic) "متى يبدأ؟" else "When it starts",
+                    style = MaterialTheme.typography.titleLarge
+                )
                 TriggerSelectorCard(
                     triggerType = triggerType,
                     scheduledHour = scheduledHour,
@@ -207,219 +307,8 @@ fun RuleEditorScreen(
                     onMinuteChange = { scheduledMinute = it }
                 )
 
-                // 2. Target Apps Picker
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(strings.targetAppsSection, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                strings.selectedAppsCount(selectedTargetPackages.size),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text(strings.searchAppsHint) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = null)
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("target_app_search")
-                        )
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (isLoadingApps && filteredTargetApps.isEmpty()) {
-                                items(count = 4, key = { "target_skel_$it" }, contentType = { "app_skeleton" }) {
-                                    SkeletonAppPickerRow()
-                                }
-                            } else {
-                                items(
-                                    items = filteredTargetApps,
-                                    key = { "target_${it.packageName}" },
-                                    contentType = { "target_app_item" }
-                                ) { app ->
-                                val isChecked = selectedTargetPackages.contains(app.packageName)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            selectedTargetPackages = if (isChecked) {
-                                                selectedTargetPackages - app.packageName
-                                            } else {
-                                                selectedTargetPackages + app.packageName
-                                            }
-                                            showValidationError = false
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    AppIconBadge(app)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            app.label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            app.packageName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Checkbox(checked = isChecked, onCheckedChange = null)
-                                }
-                            }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Optional VPN App Picker
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(strings.vpnAppSection, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            strings.recommendedVpns,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (selectedVpnPackage.isBlank()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                                )
-                                .clickable {
-                                    selectedVpnPackage = ""
-                                    showValidationError = false
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            RadioButton(selected = selectedVpnPackage.isBlank(), onClick = null)
-                            Text(
-                                text = if (strings.isArabic) "بدون VPN (تعديل إعدادات / فلاش فقط)" else "No VPN (Settings / Flashlight only)",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        OutlinedTextField(
-                            value = vpnSearchQuery,
-                            onValueChange = { vpnSearchQuery = it },
-                            placeholder = { Text(strings.searchAppsHint) },
-                            leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("vpn_app_search")
-                        )
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 200.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (isLoadingApps && filteredVpnApps.isEmpty()) {
-                                items(count = 3, key = { "vpn_skel_$it" }, contentType = { "app_skeleton" }) {
-                                    SkeletonAppPickerRow()
-                                }
-                            } else {
-                                items(
-                                    items = filteredVpnApps,
-                                    key = { "vpn_${it.packageName}" },
-                                    contentType = { "vpn_app_item" }
-                                ) { app ->
-                                val isSelected = selectedVpnPackage == app.packageName
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                                        )
-                                        .clickable {
-                                            selectedVpnPackage = app.packageName
-                                            showValidationError = false
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    AppIconBadge(app)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                app.label,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (app.isLikelyVpn) {
-                                                Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                                                    Text("VPN", color = MaterialTheme.colorScheme.onPrimary)
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            app.packageName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    RadioButton(selected = isSelected, onClick = null)
-                                }
-                            }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Strategy Selection (including Gemini Vision Smart Click)
-                if (selectedVpnPackage.isNotBlank()) {
+                if (triggerType == TriggerType.APP_OPEN_CLOSE) {
+                    // 2. Target Apps Picker
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         shape = MaterialTheme.shapes.medium,
@@ -427,78 +316,314 @@ fun RuleEditorScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(strings.strategySection, style = MaterialTheme.typography.titleMedium)
-                            StrategyOptionRow(
-                                title = strings.strategySmartClick,
-                                desc = strings.strategySmartClickDesc,
-                                selected = strategy == VpnExecutionStrategy.SMART_UI_CLICK,
-                                onSelect = { strategy = VpnExecutionStrategy.SMART_UI_CLICK }
-                            )
-                            StrategyOptionRow(
-                                title = strings.strategyGeminiVision,
-                                desc = strings.strategyGeminiVisionDesc,
-                                selected = strategy == VpnExecutionStrategy.GEMINI_VISION_CLICK,
-                                onSelect = { strategy = VpnExecutionStrategy.GEMINI_VISION_CLICK }
-                            )
-                            StrategyOptionRow(
-                                title = strings.strategyDirectIntent,
-                                desc = strings.strategyDirectIntentDesc,
-                                selected = strategy == VpnExecutionStrategy.DIRECT_INTENT,
-                                onSelect = { strategy = VpnExecutionStrategy.DIRECT_INTENT }
-                            )
-                            if (strategy == VpnExecutionStrategy.DIRECT_INTENT) {
-                                OutlinedTextField(
-                                    value = wireGuardTunnel,
-                                    onValueChange = { wireGuardTunnel = it },
-                                    label = { Text(strings.wireGuardTunnelLabel) },
-                                    placeholder = { Text(strings.wireGuardTunnelHint) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.targetAppsSection, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    strings.selectedAppsCount(selectedTargetPackages.size),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            StrategyOptionRow(
-                                title = strings.strategyQuickSettings,
-                                desc = strings.strategyQuickSettingsDesc,
-                                selected = strategy == VpnExecutionStrategy.QUICK_SETTINGS_TILE,
-                                onSelect = { strategy = VpnExecutionStrategy.QUICK_SETTINGS_TILE }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text(strings.searchAppsHint) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = null)
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("target_app_search")
                             )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isLoadingApps && filteredTargetApps.isEmpty()) {
+                                    items(count = 4, key = { "target_skel_$it" }, contentType = { "app_skeleton" }) {
+                                        SkeletonAppPickerRow()
+                                    }
+                                } else {
+                                    items(
+                                        items = filteredTargetApps,
+                                        key = { "target_${it.packageName}" },
+                                        contentType = { "target_app_item" }
+                                    ) { app ->
+                                    val isChecked = selectedTargetPackages.contains(app.packageName)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                selectedTargetPackages = if (isChecked) {
+                                                    selectedTargetPackages - app.packageName
+                                                } else {
+                                                    selectedTargetPackages + app.packageName
+                                                }
+                                                showValidationError = false
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AppIconBadge(app)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                app.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                app.packageName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Checkbox(checked = isChecked, onCheckedChange = null)
+                                    }
+                                }
+                                }
+                            }
                         }
                     }
+
                 }
 
-                // 5. Behavior & Debounce
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    if (strings.isArabic) "ماذا ينفّذ؟" else "What it does",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                OutlinedButton(
+                    onClick = { vpnExpanded = !vpnExpanded },
+                    modifier = Modifier.fillMaxWidth().testTag("vpn_settings_toggle")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Text(if (vpnExpanded) {
+                        if (strings.isArabic) "إخفاء خيارات VPN" else "Hide VPN options"
+                    } else {
+                        if (strings.isArabic) "خيارات VPN" else "VPN options"
+                    })
+                }
+                if (vpnExpanded) {
+                    // 3. Optional VPN App Picker
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(strings.behaviorSection, style = MaterialTheme.typography.titleMedium)
-                        ToggleRow(strings.connectOnOpen, connectOnOpen) { connectOnOpen = it }
-                        ToggleRow(strings.disconnectOnClose, disconnectOnClose) { disconnectOnClose = it }
-                        ToggleRow(strings.autoReturn, autoReturn) { autoReturn = it }
-
-                        Text(
-                            text = strings.debounceDelayTitle(delayMs.roundToInt().toLong()),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        Slider(
-                            value = delayMs,
-                            onValueChange = { delayMs = it },
-                            valueRange = 300f..5000f,
-                            steps = 8
-                        )
-                        Text(
-                            text = strings.debounceDelayDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(strings.vpnAppSection, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                strings.recommendedVpns,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selectedVpnPackage.isBlank()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                    )
+                                    .clickable {
+                                        selectedVpnPackage = ""
+                                        showValidationError = false
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                RadioButton(selected = selectedVpnPackage.isBlank(), onClick = null)
+                                Text(
+                                    text = if (strings.isArabic) "بدون VPN (تعديل إعدادات / فلاش فقط)" else "No VPN (Settings / Flashlight only)",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            OutlinedTextField(
+                                value = vpnSearchQuery,
+                                onValueChange = { vpnSearchQuery = it },
+                                placeholder = { Text(strings.searchAppsHint) },
+                                leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("vpn_app_search")
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isLoadingApps && filteredVpnApps.isEmpty()) {
+                                    items(count = 3, key = { "vpn_skel_$it" }, contentType = { "app_skeleton" }) {
+                                        SkeletonAppPickerRow()
+                                    }
+                                } else {
+                                    items(
+                                        items = filteredVpnApps,
+                                        key = { "vpn_${it.packageName}" },
+                                        contentType = { "vpn_app_item" }
+                                    ) { app ->
+                                    val isSelected = selectedVpnPackage == app.packageName
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                else MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                            )
+                                            .clickable {
+                                                selectedVpnPackage = app.packageName
+                                                showValidationError = false
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AppIconBadge(app)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    app.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (app.isLikelyVpn) {
+                                                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                                        Text("VPN", color = MaterialTheme.colorScheme.onPrimary)
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                app.packageName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        RadioButton(selected = isSelected, onClick = null)
+                                    }
+                                }
+                                }
+                            }
+                        }
                     }
+
+                    // 4. Strategy Selection (including Gemini Vision Smart Click)
+                    if (vpnExpanded && selectedVpnPackage.isNotBlank()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(strings.strategySection, style = MaterialTheme.typography.titleMedium)
+                                StrategyOptionRow(
+                                    title = strings.strategySmartClick,
+                                    desc = strings.strategySmartClickDesc,
+                                    selected = strategy == VpnExecutionStrategy.SMART_UI_CLICK,
+                                    onSelect = { strategy = VpnExecutionStrategy.SMART_UI_CLICK }
+                                )
+                                StrategyOptionRow(
+                                    title = strings.strategyGeminiVision,
+                                    desc = strings.strategyGeminiVisionDesc,
+                                    selected = strategy == VpnExecutionStrategy.GEMINI_VISION_CLICK,
+                                    onSelect = { strategy = VpnExecutionStrategy.GEMINI_VISION_CLICK }
+                                )
+                                StrategyOptionRow(
+                                    title = strings.strategyDirectIntent,
+                                    desc = strings.strategyDirectIntentDesc,
+                                    selected = strategy == VpnExecutionStrategy.DIRECT_INTENT,
+                                    onSelect = { strategy = VpnExecutionStrategy.DIRECT_INTENT }
+                                )
+                                if (strategy == VpnExecutionStrategy.DIRECT_INTENT) {
+                                    OutlinedTextField(
+                                        value = wireGuardTunnel,
+                                        onValueChange = { wireGuardTunnel = it },
+                                        label = { Text(strings.wireGuardTunnelLabel) },
+                                        placeholder = { Text(strings.wireGuardTunnelHint) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                StrategyOptionRow(
+                                    title = strings.strategyQuickSettings,
+                                    desc = strings.strategyQuickSettingsDesc,
+                                    selected = strategy == VpnExecutionStrategy.QUICK_SETTINGS_TILE,
+                                    onSelect = { strategy = VpnExecutionStrategy.QUICK_SETTINGS_TILE }
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedVpnPackage.isNotBlank() && triggerType != TriggerType.MANUAL_SHORTCUT) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(strings.behaviorSection, style = MaterialTheme.typography.titleMedium)
+                                ToggleRow(strings.connectOnOpen, connectOnOpen) { connectOnOpen = it }
+                                if (triggerType == TriggerType.APP_OPEN_CLOSE) {
+                                    ToggleRow(strings.disconnectOnClose, disconnectOnClose) { disconnectOnClose = it }
+                                }
+                                ToggleRow(strings.autoReturn, autoReturn) { autoReturn = it }
+
+                                if (triggerType == TriggerType.APP_OPEN_CLOSE && disconnectOnClose) {
+                                    Text(
+                                        text = strings.debounceDelayTitle(delayMs.roundToInt().toLong()),
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Slider(
+                                        value = delayMs,
+                                        onValueChange = { delayMs = it },
+                                        valueRange = 300f..5000f,
+                                        steps = 8
+                                    )
+                                    Text(
+                                        text = strings.debounceDelayDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                 }
 
                 // 6 & 7: Auto-Restore State + Contextual Floating Bubble
@@ -510,6 +635,7 @@ fun RuleEditorScreen(
                     targetMediaVolumePercent = targetMediaVolumePercent,
                     enableDndOnOpen = enableDndOnOpen,
                     toggleFlashlightOnOpen = toggleFlashlightOnOpen,
+                    supportsFloatingBubble = triggerType == TriggerType.APP_OPEN_CLOSE,
                     showFloatingBubble = showFloatingBubble,
                     floatingQuickReplyText = floatingQuickReplyText,
                     onAutoRestoreChange = { autoRestoreState = it },
@@ -524,7 +650,7 @@ fun RuleEditorScreen(
                 )
 
                 // 8. Fallback Tap Coordinates Calibration
-                if (selectedVpnPackage.isNotBlank()) {
+                if (vpnExpanded && selectedVpnPackage.isNotBlank()) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         shape = MaterialTheme.shapes.medium,
@@ -573,80 +699,6 @@ fun RuleEditorScreen(
                             }
                         }
                     }
-                }
-
-                if (showValidationError) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = strings.validationMissingFields,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        val hasAnyAction = selectedVpnPackage.isNotBlank() ||
-                            adjustBrightness || adjustVolume || enableDndOnOpen ||
-                            toggleFlashlightOnOpen || showFloatingBubble
-                        val missingApps = triggerType == TriggerType.APP_OPEN_CLOSE && selectedTargetPackages.isEmpty()
-
-                        if (ruleName.isBlank() || missingApps || !hasAnyAction) {
-                            showValidationError = true
-                            return@Button
-                        }
-
-                        val vpnLabel = if (selectedVpnPackage.isBlank()) {
-                            ""
-                        } else {
-                            installedApps.firstOrNull { it.packageName == selectedVpnPackage }?.label
-                                ?: selectedVpnPackage
-                        }
-
-                        onSave(
-                            AutomationRule(
-                                id = existingRule?.id ?: 0L,
-                                ruleName = ruleName.trim(),
-                                triggerType = triggerType.key,
-                                scheduledHour = scheduledHour,
-                                scheduledMinute = scheduledMinute,
-                                targetAppPackages = selectedTargetPackages.toList(),
-                                vpnAppPackage = selectedVpnPackage,
-                                vpnAppLabel = vpnLabel,
-                                connectOnOpen = connectOnOpen && selectedVpnPackage.isNotBlank(),
-                                disconnectOnClose = disconnectOnClose && selectedVpnPackage.isNotBlank(),
-                                autoReturnToTarget = autoReturn && selectedVpnPackage.isNotBlank(),
-                                isEnabled = existingRule?.isEnabled ?: true,
-                                delayMs = delayMs.roundToInt().toLong(),
-                                strategy = strategy,
-                                recordedTapX = recordedTapX,
-                                recordedTapY = recordedTapY,
-                                wireGuardTunnelName = wireGuardTunnel.trim().ifBlank { null },
-                                autoRestoreState = autoRestoreState,
-                                targetBrightnessPercent = if (adjustBrightness) targetBrightnessPercent else null,
-                                enableDndOnOpen = enableDndOnOpen,
-                                targetMediaVolumePercent = if (adjustVolume) targetMediaVolumePercent else null,
-                                toggleFlashlightOnOpen = toggleFlashlightOnOpen,
-                                showFloatingBubble = showFloatingBubble,
-                                floatingQuickReplyText = floatingQuickReplyText.trim().ifBlank { null },
-                                createdAt = existingRule?.createdAt ?: System.currentTimeMillis()
-                            )
-                        )
-                    },
-                    contentPadding = PaddingValues(vertical = 14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("save_rule_button")
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.saveRuleButton, style = MaterialTheme.typography.titleSmall)
                 }
 
                 Spacer(Modifier.height(24.dp))

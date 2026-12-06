@@ -1,13 +1,14 @@
 <resources>
-    <string name="app_name">VpnFlow</string>
-    <string name="accessibility_service_label">محرك أتمتة VpnFlow</string>
+    <string name="routines_tile_label">الروتينات</string>
+    <string name="app_name">مدار</string>
+    <string name="accessibility_service_label">محرك أتمتة مدار</string>
     <string name="accessibility_service_description">يراقب فتح وإغلاق التطبيقات المختارة لتشغيل أو إيقاف تطبيق الـ VPN تلقائياً، مع تجاهل شريط الإشعارات ولوحة المفاتيح.</string>
     <string name="shortcut_toggle_short">تبديل قواعد VPN</string>
-    <string name="shortcut_toggle_long">تشغيل أو إيقاف قواعد أتمتة VpnFlow</string>
+    <string name="shortcut_toggle_long">تشغيل أو إيقاف قواعد أتمتة مدار</string>
     <string name="shortcut_ai_short">منشئ القواعد الذكي</string>
     <string name="shortcut_ai_long">إنشاء قاعدة أتمتة باستخدام Gemini</string>
-    <string name="fgs_channel_name">خدمة أتمتة VpnFlow</string>
+    <string name="fgs_channel_name">خدمة أتمتة مدار</string>
     <string name="fgs_channel_desc">تبقي قواعد أتمتة الـ VPN نشطة في الخلفية</string>
-    <string name="fgs_notification_title">حماية VpnFlow نشطة</string>
-    <string name="notification_listener_label">مُشغّل إشعارات VpnFlow</string>
+    <string name="fgs_notification_title">خدمة مدار تعمل</string>
+    <string name="notification_listener_label">مُشغّل إشعارات مدار</string>
 </resources>

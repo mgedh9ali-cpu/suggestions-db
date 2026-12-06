@@ -37,6 +37,7 @@ import com.example.ui.i18n.ArabicStrings
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.VpnFlowTheme
+import com.example.ui.screens.RuleEditorScreen
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,11 +81,11 @@ class NavigationShellComposeTest {
         composeRule.onNodeWithTag("nav_ai").assertIsSelected()
         composeRule.onNodeWithTag("nav_home").assertIsNotSelected()
 
-        composeRule.onNodeWithTag("nav_doctor")
+        composeRule.onNodeWithTag("nav_gallery")
             .assertIsDisplayed()
             .performClick()
 
-        composeRule.onNodeWithTag("nav_doctor").assertIsSelected()
+        composeRule.onNodeWithTag("nav_gallery").assertIsSelected()
     }
 
     @Test
@@ -115,11 +116,11 @@ class NavigationShellComposeTest {
 
         composeRule.onNodeWithTag("nav_ai").assertIsSelected()
 
-        composeRule.onNodeWithTag("nav_doctor")
+        composeRule.onNodeWithTag("nav_gallery")
             .assertIsDisplayed()
             .performClick()
 
-        composeRule.onNodeWithTag("nav_doctor").assertIsSelected()
+        composeRule.onNodeWithTag("nav_gallery").assertIsSelected()
     }
 
     @Test
@@ -157,39 +158,39 @@ class NavigationShellComposeTest {
     }
 
     @Test
-    fun englishLtr_darkTheme_rendersBadgeWhenDoctorAttentionNeeded() {
+    fun englishLtr_darkTheme_hasGalleryAndHidesPermissionsDestination() {
         composeRule.setContent {
             TestAdaptiveShellHarness(
                 width = 400.dp,
                 strings = EnglishStrings,
                 layoutDirection = LayoutDirection.Ltr,
-                darkTheme = true,
-                needsDoctorAttention = true
+                darkTheme = true
             )
         }
 
-        composeRule.onNodeWithText(EnglishStrings.navDashboard).assertIsDisplayed()
-        composeRule.onNodeWithText(EnglishStrings.navAiStudio).assertIsDisplayed()
-        composeRule.onNodeWithText(EnglishStrings.navDoctor).assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_doctor_badge", useUnmergedTree = true)
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_gallery").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_doctor").assertDoesNotExist()
     }
 
     @Test
-    fun lightTheme_hidesDoctorBadgeWhenHealthy() {
+    fun editorSaveIsVisibleAndReportsMissingNameWithoutScrolling() {
+        var saveCalled = false
         composeRule.setContent {
-            TestAdaptiveShellHarness(
-                width = 700.dp,
-                strings = ArabicStrings,
-                layoutDirection = LayoutDirection.Rtl,
-                darkTheme = false,
-                needsDoctorAttention = false
-            )
+            CompositionLocalProvider(LocalAppStrings provides ArabicStrings) {
+                VpnFlowTheme(darkTheme = false) {
+                    RuleEditorScreen(
+                        existingRule = null,
+                        installedApps = emptyList(),
+                        onSave = { saveCalled = true },
+                        onBack = {}
+                    )
+                }
+            }
         }
 
-        composeRule.onNodeWithTag("vpnflow_nav_rail").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_doctor_badge", useUnmergedTree = true)
-            .assertDoesNotExist()
+        composeRule.onNodeWithTag("save_rule_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("اكتب اسم الروتين.").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(!saveCalled) }
     }
 
     @Composable
@@ -198,17 +199,11 @@ class NavigationShellComposeTest {
         strings: AppStrings = ArabicStrings,
         layoutDirection: LayoutDirection = LayoutDirection.Rtl,
         darkTheme: Boolean = false,
-        needsDoctorAttention: Boolean = false,
         initialRoute: String = VpnFlowRoutes.HOME,
         isTopLevelRoute: Boolean = true
     ) {
         var currentRoute by remember { mutableStateOf(initialRoute) }
-        val destinations = remember(strings, needsDoctorAttention) {
-            buildTopLevelDestinations(
-                strings = strings,
-                needsDoctorAttention = needsDoctorAttention
-            )
-        }
+        val destinations = remember(strings) { buildTopLevelDestinations(strings) }
 
         CompositionLocalProvider(
             LocalAppStrings provides strings,

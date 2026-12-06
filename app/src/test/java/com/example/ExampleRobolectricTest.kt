@@ -37,7 +37,11 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("VpnFlow", appName)
+        assertEquals("مدار", appName)
+        val arabic = android.content.res.Configuration(context.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("ar"))
+        }
+        assertEquals("مدار", context.createConfigurationContext(arabic).getString(R.string.app_name))
     }
 
     @Test
@@ -61,6 +65,52 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `version one database migrates without losing saved routine`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "legacy-routines-test.db"
+        context.deleteDatabase(name)
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE automation_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, ruleName TEXT NOT NULL,
+                    targetAppPackages TEXT NOT NULL, vpnAppPackage TEXT NOT NULL, vpnAppLabel TEXT NOT NULL,
+                    connectOnOpen INTEGER NOT NULL, disconnectOnClose INTEGER NOT NULL,
+                    autoReturnToTarget INTEGER NOT NULL, isEnabled INTEGER NOT NULL,
+                    delayMs INTEGER NOT NULL, strategy TEXT NOT NULL, recordedTapX REAL,
+                    recordedTapY REAL, wireGuardTunnelName TEXT, createdAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO automation_rules
+                VALUES (1, 'Legacy', '["com.example.target"]', '', '', 1, 1, 1, 0, 1500, ?, 0.3, 0.7, NULL, 1000)
+                """.trimIndent(),
+                arrayOf(VpnExecutionStrategy.SMART_UI_CLICK.key)
+            )
+            db.version = 1
+        }
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(AppDatabase.MIGRATION_1_3)
+            .build()
+        try {
+            val rule = db.automationRuleDao().getAllRulesSync().single()
+            assertEquals("Legacy", rule.ruleName)
+            assertEquals(listOf("com.example.target"), rule.targetAppPackages)
+            assertEquals(false, rule.isEnabled)
+            assertEquals(0.3f, rule.recordedTapX)
+            assertEquals(TriggerType.APP_OPEN_CLOSE.key, rule.triggerType)
+            assertTrue(db.notificationRuleDao().getEnabledNotificationRulesSync().isEmpty())
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
     fun `workflow share manager round trip preserves trigger and auto restore fields`() {
         val original = AutomationRule(
             ruleName = "Night Reading",
@@ -75,6 +125,8 @@ class ExampleRobolectricTest {
             autoReturnToTarget = false,
             delayMs = 1800L,
             strategy = VpnExecutionStrategy.GEMINI_VISION_CLICK,
+            recordedTapX = 0.4f,
+            recordedTapY = 0.7f,
             autoRestoreState = true,
             targetBrightnessPercent = 35,
             enableDndOnOpen = true,
@@ -93,6 +145,8 @@ class ExampleRobolectricTest {
         assertEquals(30, imported.scheduledMinute)
         assertEquals(VpnExecutionStrategy.GEMINI_VISION_CLICK, imported.strategy)
         assertEquals(35, imported.targetBrightnessPercent)
+        assertEquals(0.4f, imported.recordedTapX)
+        assertEquals(0.7f, imported.recordedTapY)
         assertEquals(true, imported.enableDndOnOpen)
         assertEquals(60, imported.targetMediaVolumePercent)
         assertEquals(true, imported.toggleFlashlightOnOpen)

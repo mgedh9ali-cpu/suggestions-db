@@ -9,6 +9,20 @@ plugins {
   alias(libs.plugins.hilt.android)
 }
 
+val requireFirebase = providers.gradleProperty("requireFirebase").orElse("false").map(String::toBoolean)
+val firebaseSiteKey = providers.gradleProperty("firebaseRecaptchaSiteKey")
+  .orElse(providers.environmentVariable("FIREBASE_APPCHECK_RECAPTCHA_SITE_KEY"))
+  .orElse("")
+  .get()
+require(firebaseSiteKey.matches(Regex("[A-Za-z0-9_-]*"))) {
+  "firebaseRecaptchaSiteKey must be a reCAPTCHA Android site key."
+}
+if (requireFirebase.get()) {
+  require(file("google-services.json").isFile) {
+    "Firebase build requested. Place the Android app configuration at app/google-services.json."
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -17,9 +31,10 @@ android {
     applicationId = "com.aistudio.vpnflow.qmkxzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 11
+    versionName = "1.7.0"
 
+    buildConfigField("String", "FIREBASE_RECAPTCHA_SITE_KEY", "\"$firebaseSiteKey\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -54,7 +69,9 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      if (file("${rootDir}/debug.keystore").isFile) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
     }
   }
   compileOptions {
@@ -110,6 +127,7 @@ dependencies {
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+  implementation(libs.kotlinx.coroutines.play.services)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
@@ -120,11 +138,13 @@ dependencies {
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.playintegrity)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
   implementation("com.google.zxing:core:3.5.3")
+  implementation("com.google.re2j:re2j:1.8")
   // implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.hilt.android)

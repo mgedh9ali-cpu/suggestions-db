@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,12 +43,18 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,11 +64,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.automation.SystemBatteryTelemetry
 import com.example.domain.usecase.VpnFlowAnalyticsSummary
+import com.example.domain.usecase.ExecutionDay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.StatusConnected
 import com.example.ui.theme.StatusInactive
@@ -75,6 +96,32 @@ fun AnalyticsDashboardScreen(
 ) {
     val strings = LocalAppStrings.current
     val haptics = rememberVpnHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) scope.launch {
+            val saved = try {
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri, "wt")
+                    checkNotNull(stream).bufferedWriter(Charsets.UTF_8).use { writer ->
+                        writer.appendLine("days_ago,period_start_epoch_ms,period_end_epoch_ms,success,restored,failed,total")
+                        summary.days.forEach { day ->
+                            writer.appendLine(listOf(day.daysAgo, day.startMs, day.endMs, day.successes, day.restorations, day.failures, day.total).joinToString(","))
+                        }
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            Toast.makeText(context, when {
+                saved -> if (strings.isArabic) "حُفظ التقرير" else "Report saved"
+                else -> if (strings.isArabic) "تعذّر حفظ التقرير" else "Could not save report"
+            }, Toast.LENGTH_SHORT).show()
+        }
+    }
     BackHandler(onBack = onBack)
 
     Scaffold(
@@ -166,7 +213,7 @@ fun AnalyticsDashboardScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${summary.successRatePercent}%",
+                                    text = if (summary.totalRuns7d > 0) "${summary.successRatePercent}%" else "—",
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (summary.successRatePercent >= 80) StatusConnected else StatusWarning
@@ -208,6 +255,13 @@ fun AnalyticsDashboardScreen(
                             }
                         }
                     }
+                }
+
+                item(key = "daily_activity") {
+                    DailyActivityChart(
+                        days = summary.days,
+                        onExport = { export.launch("Madar-7-day-report.csv") }
+                    )
                 }
 
                 item(key = "analytics_metrics_grid", contentType = "analytics_grid") {
@@ -486,6 +540,78 @@ private fun AnalyticsStatTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun DailyActivityChart(days: List<ExecutionDay>, onExport: () -> Unit) {
+    val strings = LocalAppStrings.current
+    val arabic = strings.isArabic
+    var selected by remember { mutableIntStateOf(0) }
+    val max = (days.maxOfOrNull { it.total } ?: 0).coerceAtLeast(1)
+    val color = MaterialTheme.colorScheme.primary
+    val error = MaterialTheme.colorScheme.error
+    val restored = MaterialTheme.colorScheme.tertiary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val detail = days.firstOrNull { it.daysAgo == selected }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (arabic) "نشاط آخر 7 أيام" else "Last 7 days", style = MaterialTheme.typography.titleLarge)
+            if (days.any { it.total > 0 }) {
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    days.forEach { day ->
+                        val fraction by animateFloatAsState(
+                            targetValue = day.total.toFloat() / max,
+                            label = "daily_volume"
+                        )
+                        val dayLabel = if (day.daysAgo == 0) {
+                            if (arabic) "الآن" else "Now"
+                        } else "−${day.daysAgo}"
+                        Column(
+                            modifier = Modifier.weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .selectable(selected = selected == day.daysAgo, onClick = { selected = day.daysAgo })
+                                .semantics { contentDescription = "$dayLabel, ${day.total}" },
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Canvas(Modifier.height(88.dp).fillMaxWidth().padding(horizontal = 4.dp)) {
+                                val radius = CornerRadius(4.dp.toPx())
+                                drawRoundRect(track, cornerRadius = radius)
+                                if (day.total > 0) {
+                                    val chartHeight = size.height * fraction
+                                    var bottom = size.height
+                                    listOf(day.successes to color, day.restorations to restored, day.failures to error).forEach { (count, tint) ->
+                                        val segment = chartHeight * count / day.total
+                                        if (segment > 0) {
+                                            drawRoundRect(tint, Offset(0f, bottom - segment), Size(size.width, segment), radius)
+                                            bottom -= segment
+                                        }
+                                    }
+                                }
+                            }
+                            Text(dayLabel, style = MaterialTheme.typography.labelSmall,
+                                color = if (selected == day.daysAgo) color else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (detail != null) {
+                    Text(
+                        "${strings.logFilterSuccess} ${detail.successes} · ${strings.logFilterRestored} ${detail.restorations} · ${strings.logFilterFailed} ${detail.failures}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                Text(strings.analyticsNoRunsYet, style = MaterialTheme.typography.bodyMedium)
+            }
+            FilledTonalButton(onClick = onExport, enabled = days.any { it.total > 0 }) {
+                Text(if (arabic) "حفظ التقرير CSV" else "Save CSV report")
             }
         }
     }
