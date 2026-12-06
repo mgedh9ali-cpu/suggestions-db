@@ -200,8 +200,8 @@ class AiStudioViewModel @Inject constructor(
     }
 
     private fun localPromptHelp(arabic: Boolean): RuleAiState.Error = RuleAiState.Error(
-        if (arabic) "اكتب مثلًا: شغّل VPN لما أفتح ChatGPT وافصله لما أطلع. للخيارات الأخرى استخدم إنشاء يدوي."
-        else "Try: Connect VPN when I open ChatGPT and disconnect when I leave. Use the manual editor for other routines."
+        if (arabic) "جرّب: لما أفتح ChatGPT، خلّي السطوع ٤٠٪. اكتب النسبة بوضوح أو استخدم الإنشاء اليدوي."
+        else "Try: Set brightness to 40% when I open ChatGPT. Enter an explicit percentage or use the manual editor."
     )
 
     private fun localFallback(input: String, apps: List<InstalledAppInfo>, arabic: Boolean): RuleAiState =
@@ -217,10 +217,9 @@ class AiStudioViewModel @Inject constructor(
 
     fun saveDraftRule(draft: GeneratedRuleDraft, onSaved: () -> Unit) {
         val state = _ruleAiState.value as? RuleAiState.Success ?: return
-        if (state.saving || state.draft != draft) return
-        val vpn = draft.selectedVpnApp ?: return
+        if (state.saving || state.draft != draft || !draft.canSave) return
+        val vpn = draft.selectedVpnApp
         val targets = draft.matchedTargetApps.map { it.packageName }
-        if (targets.isEmpty()) return
         _ruleAiState.value = state.copy(saving = true, saveFailed = false)
 
         viewModelScope.launch {
@@ -229,8 +228,11 @@ class AiStudioViewModel @Inject constructor(
                     AutomationRule(
                         ruleName = draft.ruleName,
                         targetAppPackages = targets,
-                        vpnAppPackage = vpn.packageName,
-                        vpnAppLabel = vpn.label,
+                        vpnAppPackage = vpn?.packageName.orEmpty(),
+                        vpnAppLabel = vpn?.label.orEmpty(),
+                        targetBrightnessPercent = draft.brightnessPercent,
+                        targetMediaVolumePercent = draft.mediaVolumePercent,
+                        enableDndOnOpen = draft.enableDnd,
                         connectOnOpen = draft.connectOnOpen,
                         disconnectOnClose = draft.disconnectOnClose,
                         autoReturnToTarget = draft.autoReturnToTarget,

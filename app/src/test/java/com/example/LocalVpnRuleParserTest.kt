@@ -58,6 +58,20 @@ class LocalVpnRuleParserTest {
     }
 
     @Test
+    fun explicitArabicSettingsCanBeSavedWithoutVpn() {
+        val draft = checkNotNull(LocalVpnRuleParser.parse(
+            "لما افتح ChatGPT خلي السطوع ٤٠٪ والصوت ٢٥٪ وفعل عدم الازعاج",
+            listOf(chatGpt, proton), arabic = true
+        ))
+        assertEquals(40, draft.brightnessPercent)
+        assertEquals(25, draft.mediaVolumePercent)
+        assertTrue(draft.enableDnd)
+        assertFalse(draft.requiresVpn)
+        assertNull(draft.selectedVpnApp)
+        assertTrue(draft.canSave)
+    }
+
+    @Test
     fun explicitVpnAndKeepConnectedAreRespected() {
         val draft = checkNotNull(LocalVpnRuleParser.parse(
             "Connect WireGuard when I open Google Play and do not disconnect when I leave",

@@ -11,6 +11,9 @@ interface ExecutionLogDao {
     @Query("SELECT * FROM execution_logs ORDER BY timestamp DESC, id DESC LIMIT 100")
     fun observeRecentLogs(): Flow<List<ExecutionLogEntity>>
 
+    @Query("SELECT * FROM execution_logs ORDER BY timestamp DESC, id DESC LIMIT 1000")
+    fun observeRetainedLogs(): Flow<List<ExecutionLogEntity>>
+
     @Insert
     suspend fun insertLog(log: ExecutionLogEntity)
 

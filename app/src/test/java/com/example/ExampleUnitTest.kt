@@ -227,6 +227,9 @@ class ExampleUnitTest {
         assertEquals(1, summary.restoredCount7d)
         assertEquals(1, summary.failedCount7d)
         assertEquals(66, summary.successRatePercent)
+        assertEquals(7, summary.days.size)
+        assertEquals(summary.totalRuns7d, summary.days.sumOf { it.total })
+        assertEquals(1, summary.days.last().failures)
         assertEquals("Telegram VPN", summary.topWorkflows.firstOrNull()?.workflowName)
         assertEquals(2, summary.topWorkflows.firstOrNull()?.runCount)
     }

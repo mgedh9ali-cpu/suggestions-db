@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 
 class ExecutionLogRepository(private val dao: ExecutionLogDao) {
     val recentLogs: Flow<List<ExecutionLogEntity>> = dao.observeRecentLogs()
+    fun observeReportLogs(): Flow<List<ExecutionLogEntity>> = dao.observeRetainedLogs()
 
     suspend fun log(
         workflowName: String,

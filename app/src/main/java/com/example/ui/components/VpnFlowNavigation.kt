@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,8 +40,13 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -155,43 +166,71 @@ fun VpnFlowBottomNavigationBar(
 ) {
     val haptics = rememberVpnHaptics()
 
-    NavigationBar(
-        windowInsets = WindowInsets.navigationBars,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.testTag("vpnflow_bottom_nav_bar")
-    ) {
-        destinations.forEach { dest ->
-            val selected = currentRoute == dest.route
-            NavigationBarItem(
-                selected = selected,
-                onClick = {
-                    if (!selected) {
-                        haptics.tick()
-                        onSelectDestination(dest.route)
-                    }
-                },
-                icon = {
-                    DestinationIcon(
-                        destination = dest,
-                        selected = selected
-                    )
-                },
-                label = {
-                    Text(
-                        text = dest.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                modifier = Modifier.testTag(dest.testTag)
-            )
+    val selectedIndex = destinations.indexOfFirst { it.route == currentRoute }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val position by animateFloatAsState(
+        targetValue = if (selectedIndex < 0 || destinations.isEmpty()) 0.5f else {
+            val center = (selectedIndex + 0.5f) / destinations.size
+            if (rightToLeft) 1f - center else center
+        },
+        animationSpec = tween(260),
+        label = "navigation_contour"
+    )
+    val stroke = MaterialTheme.colorScheme.primary
+    Column(modifier.testTag("vpnflow_bottom_nav_bar")) {
+        Canvas(Modifier.fillMaxWidth().height(9.dp)) {
+            val middle = size.width * position
+            val span = (size.width / destinations.size.coerceAtLeast(1)) * .39f
+            val floor = size.height - 1.dp.toPx()
+            val crest = 1.dp.toPx()
+            val path = Path().apply {
+                moveTo(0f, floor)
+                lineTo(middle - span, floor)
+                if (selectedIndex >= 0) {
+                    cubicTo(middle - span * .55f, floor, middle - span * .6f, crest, middle, crest)
+                    cubicTo(middle + span * .6f, crest, middle + span * .55f, floor, middle + span, floor)
+                }
+                lineTo(size.width, floor)
+            }
+            drawPath(path, color = stroke.copy(alpha = .8f), style = Stroke(width = 1.dp.toPx()))
+        }
+        NavigationBar(
+            windowInsets = WindowInsets.navigationBars,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            destinations.forEach { dest ->
+                val selected = currentRoute == dest.route
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = {
+                        if (!selected) {
+                            haptics.tick()
+                            onSelectDestination(dest.route)
+                        }
+                    },
+                    icon = {
+                        DestinationIcon(
+                            destination = dest,
+                            selected = selected
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = dest.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.testTag(dest.testTag)
+                )
+            }
         }
     }
 }

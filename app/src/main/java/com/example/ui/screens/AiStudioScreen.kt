@@ -9,8 +9,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -373,6 +376,8 @@ private fun ShortcutComposer(
 ) {
     val strings = LocalAppStrings.current
     val colors = MaterialTheme.colorScheme
+    val glow by animateFloatAsState(if (generating) 1f else .25f, label = "composer_glow")
+    val tint = colors.primary
     Surface(
         modifier = modifier,
         color = colors.surface,
@@ -419,6 +424,9 @@ private fun ShortcutComposer(
                         else -> if (strings.isArabic) "إنشاء محلي" else "Build on device"
                     })
                 }
+            }
+            Canvas(Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(2.dp)) {
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = glow), Color.Transparent)))
             }
             if (dictationUnavailable) {
                 Text(
@@ -573,10 +581,17 @@ private fun RuleResult(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    if (vpnApps.isEmpty() && draft.selectedVpnApp == null) {
+                    draft.brightnessPercent?.let { value ->
+                        Text(if (strings.isArabic) "السطوع $value٪" else "Brightness $value%")
+                    }
+                    draft.mediaVolumePercent?.let { value ->
+                        Text(if (strings.isArabic) "صوت الوسائط $value٪" else "Media volume $value%")
+                    }
+                    if (draft.enableDnd) Text(if (strings.isArabic) "تفعيل عدم الإزعاج" else "Enable Do Not Disturb")
+                    if (draft.requiresVpn && vpnApps.isEmpty() && draft.selectedVpnApp == null) {
                         Text(if (strings.isArabic) "ما ظهر تطبيق VPN مثبت. اختره من المحرّر اليدوي إذا كان مثبتًا."
                             else "No VPN app was detected. Use the manual editor to pick one if installed.")
-                    } else {
+                    } else if (draft.requiresVpn) {
                         var vpnMenuOpen by remember { mutableStateOf(false) }
                         Box {
                             OutlinedButton(onClick = { vpnMenuOpen = true }, enabled = vpnApps.isNotEmpty() && !ruleAiState.saving) {
@@ -600,10 +615,9 @@ private fun RuleResult(
                         Text(ttsError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
 
-                    val canSave = draft.matchedTargetApps.isNotEmpty() && draft.selectedVpnApp != null
                     Button(
                         onClick = { onSaveDraft(draft) },
-                        enabled = canSave && !ruleAiState.saving,
+                        enabled = draft.canSave && !ruleAiState.saving,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_save_draft_btn")

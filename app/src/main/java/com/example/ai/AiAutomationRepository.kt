@@ -38,8 +38,17 @@ data class GeneratedRuleDraft(
     val autoReturnToTarget: Boolean,
     val delayMs: Long,
     val strategy: VpnExecutionStrategy,
-    val explanation: String
-)
+    val explanation: String,
+    val brightnessPercent: Int? = null,
+    val mediaVolumePercent: Int? = null,
+    val enableDnd: Boolean = false,
+    val requiresVpn: Boolean = true
+) {
+    val canSave: Boolean
+        get() = matchedTargetApps.isNotEmpty() &&
+            if (requiresVpn) selectedVpnApp != null && (connectOnOpen || disconnectOnClose)
+            else brightnessPercent != null || mediaVolumePercent != null || enableDnd
+}
 
 enum class VoiceCommandIntentType {
     TRIGGER_RULE,
@@ -85,7 +94,7 @@ class AiAutomationRepository {
                 description = "List of target app names or package names mentioned (e.g., Telegram, TikTok, Instagram)"
             ),
             "vpnAppNameOrPackage" to Schema.string(
-                description = "VPN app name or package mentioned (e.g., WireGuard, ProtonVPN, Cloudflare WARP), or 'auto'"
+                description = "VPN app name, 'auto' if the user requests VPN without naming a client, or 'none' if VPN was not requested"
             ),
             "connectOnOpen" to Schema.boolean(description = "Connect VPN when target app opens"),
             "disconnectOnClose" to Schema.boolean(description = "Disconnect VPN when leaving target app"),
@@ -95,13 +104,16 @@ class AiAutomationRepository {
                 values = listOf("SMART_UI_CLICK", "DIRECT_INTENT", "QUICK_SETTINGS_TILE"),
                 description = "Execution strategy"
             ),
-            "explanation" to Schema.string(description = "Short friendly confirmation summary in user's language")
+            "brightnessPercent" to Schema.integer(description = "Explicit display brightness from 0 to 100, or -1 if absent"),
+            "mediaVolumePercent" to Schema.integer(description = "Explicit media volume from 0 to 100, or -1 if absent"),
+            "enableDnd" to Schema.boolean(description = "True only if the user explicitly asks to enable Do Not Disturb"),
+            "explanation" to Schema.string(description = "Short confirmation summary in user's language")
         )
     )
 
     private val ruleCreatorModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = MODEL_RULE_PARSER,
+            modelName = MODEL_HIGH_THINKING,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = ruleSchema
@@ -112,6 +124,9 @@ class AiAutomationRepository {
                         "automation requests into structured JSON matching the schema. " +
                         "Map Arabic app names like تيليغرام/تليجرام to Telegram, تيك توك to TikTok, " +
                         "انستقرام to Instagram, يوتيوب to YouTube, واتساب to WhatsApp, وايرغارد to WireGuard. " +
+                        "Only create app-open routines. Include only explicitly requested actions. " +
+                        "For a device-settings-only routine use 'none' as VPN and both VPN toggles false. " +
+                        "If the request is unsupported or ambiguous, return no actions and explain. " +
                         "Always respond with valid JSON matching the schema."
                 )
             }
@@ -322,10 +337,11 @@ class AiAutomationRepository {
                 }
             }
         }
-        val vpnHint = json.optString("vpnAppNameOrPackage", "auto")
-        val connectOnOpen = json.optBoolean("connectOnOpen", true)
-        val disconnectOnClose = json.optBoolean("disconnectOnClose", true)
-        val autoReturn = json.optBoolean("autoReturnToTarget", true)
+        val vpnHint = json.optString("vpnAppNameOrPackage", "none").trim()
+        val requiresVpn = vpnHint.isNotBlank() && !vpnHint.equals("none", ignoreCase = true)
+        val connectOnOpen = requiresVpn && json.optBoolean("connectOnOpen")
+        val disconnectOnClose = requiresVpn && json.optBoolean("disconnectOnClose")
+        val autoReturn = requiresVpn && json.optBoolean("autoReturnToTarget", true)
         val delayMs = json.optLong("delayMs", 1500L).coerceIn(300L, 10_000L)
         val strategy = VpnExecutionStrategy.fromKey(json.optString("strategy"))
         val explanation = json.optString("explanation")
@@ -345,12 +361,10 @@ class AiAutomationRepository {
         }
 
         val vpnCandidates = installedApps.filter { it.isLikelyVpn }
-        val selectedVpn = if (vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank()) {
-            vpnCandidates.firstOrNull()
-        } else {
-            findBestAppMatch(vpnHint, vpnCandidates)
-                ?: findBestAppMatch(vpnHint, installedApps)
-                ?: vpnCandidates.firstOrNull()
+        val selectedVpn = when {
+            !requiresVpn -> null
+            vpnHint.equals("auto", ignoreCase = true) -> vpnCandidates.singleOrNull()
+            else -> findBestAppMatch(vpnHint, vpnCandidates)
         }
 
         return GeneratedRuleDraft(
@@ -363,7 +377,11 @@ class AiAutomationRepository {
             autoReturnToTarget = autoReturn,
             delayMs = delayMs,
             strategy = strategy,
-            explanation = explanation
+            explanation = explanation,
+            brightnessPercent = json.optInt("brightnessPercent", -1).takeIf { it in 0..100 },
+            mediaVolumePercent = json.optInt("mediaVolumePercent", -1).takeIf { it in 0..100 },
+            enableDnd = json.optBoolean("enableDnd"),
+            requiresVpn = requiresVpn
         )
     }
 

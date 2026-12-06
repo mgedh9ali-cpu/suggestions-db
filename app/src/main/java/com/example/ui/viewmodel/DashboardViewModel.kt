@@ -120,7 +120,7 @@ class DashboardViewModel @Inject constructor(
         )
 
     val analyticsSummary: StateFlow<VpnFlowAnalyticsSummary> =
-        combine(rules, executionLogs) { currentRules, currentLogs ->
+        combine(rules, logRepository.observeReportLogs()) { currentRules, currentLogs ->
             computeAnalyticsUseCase(currentRules, currentLogs)
         }
             .flowOn(Dispatchers.Default)

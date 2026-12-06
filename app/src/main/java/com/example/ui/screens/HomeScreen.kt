@@ -228,12 +228,20 @@ fun HomeScreen(
             }
 
             item(key = "device_tools") {
-                HomeToolButton(
-                    text = if (strings.isArabic) "استكشف قوالب الروتينات" else "Explore routine templates",
-                    icon = Icons.Default.History,
-                    onClick = onOpenTemplatesAndLogs,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HomeToolButton(
+                        text = if (strings.isArabic) "القوالب" else "Templates",
+                        icon = Icons.Default.History,
+                        onClick = onOpenTemplatesAndLogs,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HomeToolButton(
+                        text = if (strings.isArabic) "التقارير" else "Reports",
+                        icon = Icons.Default.Analytics,
+                        onClick = onOpenAnalytics,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             item(key = "rules_header") {
