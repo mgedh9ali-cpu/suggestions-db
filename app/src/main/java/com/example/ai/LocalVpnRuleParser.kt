@@ -9,19 +9,25 @@ internal object LocalVpnRuleParser {
     private data class AppNames(val packageName: String, val label: String, val aliases: List<String>)
 
     private val knownApps = listOf(
-        AppNames("com.openai.chatgpt", "ChatGPT", listOf("chatgpt", "chat gpt", "شات جي بي تي", "تشات جي بي تي", "جي بي تي", "شات جي بيتي")),
+        AppNames("com.openai.chatgpt", "ChatGPT", listOf("chatgpt", "chat gpt", "شات جي بي تي", "تشات جي بي تي", "جي بي تي", "شات جي بيتي", "شات جبت", "شات جيبيتي")),
         AppNames("com.anthropic.claude", "Claude", listOf("claude", "كلود", "كلاود")),
-        AppNames("com.android.vending", "Google Play", listOf("play store", "google play", "جوجل بلاي", "غوغل بلاي", "متجر بلاي", "قوقل بلاي"))
+        AppNames("com.android.vending", "Google Play", listOf("play store", "google play", "جوجل بلاي", "غوغل بلاي", "غوغل بلي", "جوجل بلي", "متجر بلاي", "قوقل بلاي"))
     )
     private val vpnNames = listOf("vpn", "في بي ان", "في بي إن", "شبكه افتراضيه")
     private val opening = listOf("افتح", "فتح", "يفتح", "بفتح", "open", "opens", "opening", "launch", "launches")
-    private val exiting = listOf("اطلع", "بطلع", "اخرج", "بخرج", "خروج", "اغلق", "اسكر", "اغلاق", "close", "closes", "closing", "exit", "leave")
+    private val exiting = listOf("اطلع", "بطلع", "اخرج", "بخرج", "خروج", "اغلق", "اسكر", "سكر", "اطفي", "اغلاق", "close", "closes", "closing", "exit", "leave")
     private val keepConnected = listOf("لا يفصل", "ما يفصل", "لا يطلع", "ما يطلع", "خليه شغال", "يبقى شغال", "keep connected", "do not disconnect", "don't disconnect")
+    private val incompatibleRequests = listOf(
+        "لا تشغل", "ما تشغل", "ما بدي يشغل", "بدون vpn", "do not connect", "don't connect", "disable vpn",
+        "السطوع", "عدم الازعاج", "صامت", "الصوت", "brightness", "volume", "do not disturb", "flashlight"
+    )
+    private val punctuationDots = Regex("(?<![a-z0-9])\\.|\\.(?![a-z0-9])")
     private val diacritics = Regex("[\\p{M}ـ]")
     private val separators = Regex("[^\\p{L}\\p{N}.']+")
 
     fun parse(description: String, installedApps: List<InstalledAppInfo>, arabic: Boolean): GeneratedRuleDraft? {
         val text = " ${normalize(description)} "
+        if (incompatibleRequests.any { mentions(text, it) }) return null
         val vpns = installedApps.filter { it.isLikelyVpn }
         val namedVpns = vpns.filter { app ->
             mentions(text, app.packageName) ||
@@ -72,6 +78,7 @@ internal object LocalVpnRuleParser {
         .replace(Regex("[أإآٱ]"), "ا")
         .replace('ة', 'ه')
         .replace('ى', 'ي')
+        .replace(punctuationDots, " ")
         .replace(separators, " ")
         .trim(' ', '.')
 }

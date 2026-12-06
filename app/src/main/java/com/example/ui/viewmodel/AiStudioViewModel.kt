@@ -8,7 +8,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAutomationRepository
-import com.example.ai.AudioRecorderHelper
 import com.example.ai.GeneratedRuleDraft
 import com.example.ai.LocalVpnRuleParser
 import com.example.ai.PcmAudioPlayer
@@ -18,6 +17,7 @@ import com.example.data.local.AutomationRule
 import com.example.data.local.VpnExecutionStrategy
 import com.example.data.repository.AutomationRuleRepository
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.LiveSession
@@ -28,6 +28,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +46,12 @@ import javax.inject.Inject
 sealed interface RuleAiState {
     data object Idle : RuleAiState
     data object Loading : RuleAiState
-    data class Success(val draft: GeneratedRuleDraft, val saving: Boolean = false, val saveFailed: Boolean = false) : RuleAiState
+    data class Success(
+        val draft: GeneratedRuleDraft,
+        val isLocal: Boolean = false,
+        val saving: Boolean = false,
+        val saveFailed: Boolean = false
+    ) : RuleAiState
     data class Error(val message: String) : RuleAiState
 }
 
@@ -76,7 +83,6 @@ class AiStudioViewModel @Inject constructor(
     private val aiRepository: AiAutomationRepository,
     private val ruleRepository: AutomationRuleRepository,
     private val oemManager: OemCompatibilityManager,
-    private val audioRecorder: AudioRecorderHelper,
     private val pcmPlayer: PcmAudioPlayer
 ) : ViewModel() {
 
@@ -94,23 +100,47 @@ class AiStudioViewModel @Inject constructor(
         _geminiConnection.value = GeminiConnectionState.Checking
         viewModelScope.launch {
             try {
+                withTimeout(15_000L) { FirebaseAppCheck.getInstance().getAppCheckToken(true).await() }
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                _geminiConnection.value = GeminiConnectionState.Error(appCheckMessage(isArabic))
+                return@launch
+            } catch (e: Exception) {
+                Log.w(TAG, "App Check did not issue a token: ${e.javaClass.simpleName}")
+                _geminiConnection.value = GeminiConnectionState.Error(appCheckMessage(isArabic))
+                return@launch
+            }
+            try {
                 aiRepository.checkTextConnection()
                 _geminiConnection.value = GeminiConnectionState.Ready
-            } catch (_: TimeoutCancellationException) {
-                _geminiConnection.value = GeminiConnectionState.Error(
-                    if (isArabic) "انتهت مهلة الاتصال. تأكد من الإنترنت وحاول مجددًا."
-                    else "Connection timed out. Check your internet connection and try again."
-                )
             } catch (e: CancellationException) {
-                throw e
+                if (e !is TimeoutCancellationException) throw e
+                _geminiConnection.value = GeminiConnectionState.Error(
+                    if (isArabic) "انتهت مهلة الاتصال بـ Gemini. جرّب مجددًا."
+                    else "Gemini timed out. Try again."
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Gemini connection check failed: ${e.javaClass.simpleName}")
-                _geminiConnection.value = GeminiConnectionState.Error(
-                    if (isArabic) "تعذّر الاتصال بـ Gemini. تحقق من تفعيل Firebase AI Logic وإعداد App Check لهذا الإصدار."
-                    else "Could not reach Gemini. Verify Firebase AI Logic and App Check for this build."
-                )
+                _geminiConnection.value = GeminiConnectionState.Error(cloudError(e, isArabic))
             }
         }
+    }
+
+    private fun appCheckMessage(arabic: Boolean) = if (arabic) {
+        "تعذّر التحقق من نسخة التطبيق لدى Firebase. تقدر تنشئ روتين VPN محليًا."
+    } else {
+        "Firebase could not verify this app build. You can still create a VPN routine on this device."
+    }
+
+    private fun cloudError(error: Exception, arabic: Boolean): String {
+        val rejected = generateSequence<Throwable>(error) { it.cause }
+            .take(8)
+            .any { it.message?.let { msg ->
+                msg.contains("App Check", ignoreCase = true) || msg.contains("AppCheck", ignoreCase = true)
+            } == true }
+        return if (rejected) appCheckMessage(arabic)
+        else if (arabic) "تعذّر الاتصال بـ Gemini. جرّب فحص الاتصال من المساعد."
+        else "Could not reach Gemini. Run the connection check in the assistant."
     }
 
     private val _promptText = MutableStateFlow("")
@@ -118,15 +148,6 @@ class AiStudioViewModel @Inject constructor(
 
     private val _ruleAiState = MutableStateFlow<RuleAiState>(RuleAiState.Idle)
     val ruleAiState: StateFlow<RuleAiState> = _ruleAiState.asStateFlow()
-
-    private val _isRecordingMic = MutableStateFlow(false)
-    val isRecordingMic: StateFlow<Boolean> = _isRecordingMic.asStateFlow()
-
-    private val _isTranscribing = MutableStateFlow(false)
-    val isTranscribing: StateFlow<Boolean> = _isTranscribing.asStateFlow()
-
-    private val _transcriptionError = MutableStateFlow<String?>(null)
-    val transcriptionError: StateFlow<String?> = _transcriptionError.asStateFlow()
 
     private val _isSpeakingTts = MutableStateFlow(false)
     val isSpeakingTts: StateFlow<Boolean> = _isSpeakingTts.asStateFlow()
@@ -155,7 +176,7 @@ class AiStudioViewModel @Inject constructor(
         cachedInstalledApps = apps
     }
 
-    fun generateRule(installedApps: List<InstalledAppInfo>, isArabic: Boolean) {
+    fun generateRule(installedApps: List<InstalledAppInfo>, isArabic: Boolean, useGemini: Boolean) {
         val input = _promptText.value.trim()
         if (input.isEmpty() || _ruleAiState.value == RuleAiState.Loading) return
         cachedInstalledApps = installedApps
@@ -163,12 +184,11 @@ class AiStudioViewModel @Inject constructor(
         viewModelScope.launch {
             _ruleAiState.value = RuleAiState.Loading
             try {
-                val draft = if (isGeminiConfigured) {
-                    aiRepository.generateRuleFromNaturalLanguage(input, installedApps)
+                _ruleAiState.value = if (isGeminiConfigured && useGemini) {
+                    RuleAiState.Success(aiRepository.generateRuleFromNaturalLanguage(input, installedApps))
                 } else {
-                    LocalVpnRuleParser.parse(input, installedApps, isArabic)
+                    localFallback(input, installedApps, isArabic)
                 }
-                _ruleAiState.value = if (draft != null) RuleAiState.Success(draft) else localPromptHelp(isArabic)
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 _ruleAiState.value = localFallback(input, installedApps, isArabic)
@@ -185,7 +205,8 @@ class AiStudioViewModel @Inject constructor(
     )
 
     private fun localFallback(input: String, apps: List<InstalledAppInfo>, arabic: Boolean): RuleAiState =
-        LocalVpnRuleParser.parse(input, apps, arabic)?.let { RuleAiState.Success(it) } ?: localPromptHelp(arabic)
+        LocalVpnRuleParser.parse(input, apps, arabic)
+            ?.let { RuleAiState.Success(draft = it, isLocal = true) } ?: localPromptHelp(arabic)
 
     fun selectDraftVpn(app: InstalledAppInfo) {
         val state = _ruleAiState.value as? RuleAiState.Success ?: return
@@ -230,45 +251,7 @@ class AiStudioViewModel @Inject constructor(
         }
     }
 
-    fun startVoiceDictation() {
-        _transcriptionError.value = null
-        val started = audioRecorder.startRecording()
-        if (started) {
-            _isRecordingMic.value = true
-        } else {
-            _transcriptionError.value = "Unable to initialize microphone recorder."
-        }
-    }
-
-    fun stopAndTranscribe(isArabicPreferred: Boolean) {
-        if (!_isRecordingMic.value) return
-        _isRecordingMic.value = false
-        viewModelScope.launch {
-            _isTranscribing.value = true
-            _transcriptionError.value = null
-            try {
-                val wavBytes = audioRecorder.stopAndGetWavBytes()
-                if (wavBytes.size <= 44) {
-                    _transcriptionError.value = "No audio captured. Please speak clearly and try again."
-                } else {
-                    val transcript = aiRepository.transcribeMicrophoneAudio(wavBytes, isArabicPreferred)
-                    _promptText.value = transcript
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Audio transcription timed out", e)
-                _transcriptionError.value = "Transcription timed out. Please try a shorter recording."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Audio transcription failed", e)
-                _transcriptionError.value = e.localizedMessage ?: "Transcription failed."
-            } finally {
-                _isTranscribing.value = false
-            }
-        }
-    }
-
-    fun speakText(text: String) {
+    fun speakText(text: String, isArabic: Boolean) {
         if (text.isBlank()) return
         viewModelScope.launch {
             _ttsError.value = null
@@ -281,14 +264,14 @@ class AiStudioViewModel @Inject constructor(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "TTS timed out", e)
                 _isSpeakingTts.value = false
-                _ttsError.value = "Speech synthesis timed out."
+                _ttsError.value = if (isArabic) "انتهت مهلة القراءة الصوتية." else "Speech synthesis timed out."
             } catch (e: CancellationException) {
                 _isSpeakingTts.value = false
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "TTS failed", e)
                 _isSpeakingTts.value = false
-                _ttsError.value = e.localizedMessage ?: "Text-to-speech failed."
+                _ttsError.value = cloudError(e, isArabic)
             }
         }
     }
@@ -298,7 +281,7 @@ class AiStudioViewModel @Inject constructor(
         _isSpeakingTts.value = false
     }
 
-    fun analyzeWithHighThinking(question: String) {
+    fun analyzeWithHighThinking(question: String, isArabic: Boolean) {
         if (question.isBlank()) return
         deepThinkJob?.cancel()
         deepThinkJob = viewModelScope.launch {
@@ -318,12 +301,12 @@ class AiStudioViewModel @Inject constructor(
                 _deepThinkState.value = DeepThinkUiState.Success(lastText)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Deep analysis timed out", e)
-                _deepThinkState.value = DeepThinkUiState.Error("Analysis timed out after 60 seconds.")
+                _deepThinkState.value = DeepThinkUiState.Error(if (isArabic) "انتهت مهلة التحليل." else "Analysis timed out.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Deep analysis failed", e)
-                _deepThinkState.value = DeepThinkUiState.Error(e.localizedMessage ?: "Deep analysis failed.")
+                _deepThinkState.value = DeepThinkUiState.Error(cloudError(e, isArabic))
             }
         }
     }
@@ -355,7 +338,7 @@ class AiStudioViewModel @Inject constructor(
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Live API connection failed", e)
-                _liveVoiceState.value = LiveVoiceUiState.Error(e.localizedMessage ?: "Failed to connect to Gemini Live.")
+                _liveVoiceState.value = LiveVoiceUiState.Error(cloudError(e, isArabic))
             } finally {
                 val failedSession = opened
                 if (failedSession != null && liveSession !== failedSession) {
@@ -380,10 +363,6 @@ class AiStudioViewModel @Inject constructor(
     }
 
     fun stopMicrophone() {
-        if (_isRecordingMic.value) {
-            _isRecordingMic.value = false
-            audioRecorder.release()
-        }
         if (_liveVoiceState.value == LiveVoiceUiState.Connecting || _liveVoiceState.value is LiveVoiceUiState.Connected) {
             stopLiveConversation()
         }
@@ -512,7 +491,6 @@ class AiStudioViewModel @Inject constructor(
     @OptIn(PublicPreviewAPI::class)
     override fun onCleared() {
         super.onCleared()
-        audioRecorder.release()
         pcmPlayer.stop()
         val session = liveSession
         liveSession = null

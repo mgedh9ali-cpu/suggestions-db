@@ -1,15 +1,14 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircleOutline
@@ -51,7 +51,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,10 +74,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -108,6 +108,15 @@ fun AiStudioScreen(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var useGemini by rememberSaveable { mutableStateOf(false) }
+    var dictationUnavailable by rememberSaveable { mutableStateOf(false) }
+    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let(viewModel::updatePromptText)
+        }
+    }
     var submittedPrompt by rememberSaveable { mutableStateOf("") }
     val shortcutListState = rememberLazyListState()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -116,9 +125,6 @@ fun AiStudioScreen(
 
     val promptText by viewModel.promptText.collectAsStateWithLifecycle()
     val ruleAiState by viewModel.ruleAiState.collectAsStateWithLifecycle()
-    val isRecordingMic by viewModel.isRecordingMic.collectAsStateWithLifecycle()
-    val isTranscribing by viewModel.isTranscribing.collectAsStateWithLifecycle()
-    val transcriptionError by viewModel.transcriptionError.collectAsStateWithLifecycle()
     val isSpeakingTts by viewModel.isSpeakingTts.collectAsStateWithLifecycle()
     val ttsError by viewModel.ttsError.collectAsStateWithLifecycle()
     val deepThinkState by viewModel.deepThinkState.collectAsStateWithLifecycle()
@@ -158,7 +164,7 @@ fun AiStudioScreen(
         modifier = modifier.fillMaxSize().imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (cloudAvailable) {
+        if (cloudAvailable && !(keyboardOpen && currentTab == 0)) {
             PrimaryTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = MaterialTheme.colorScheme.background,
@@ -205,8 +211,7 @@ fun AiStudioScreen(
                     if (ruleAiState is RuleAiState.Idle) {
                         item(key = "shortcut_start") {
                             ShortcutStartCard(
-                                onUseExample = viewModel::updatePromptText,
-                                onOpenManualEditor = onOpenManualEditor
+                                onUseExample = viewModel::updatePromptText
                             )
                         }
                     } else if (submittedPrompt.isNotBlank()) {
@@ -223,6 +228,22 @@ fun AiStudioScreen(
                             }
                         }
                     }
+                    if (cloudAvailable && !keyboardOpen) {
+                        item(key = "shortcut_mode") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !useGemini,
+                                    onClick = { useGemini = false },
+                                    label = { Text(if (strings.isArabic) "محلي" else "On device") }
+                                )
+                                FilterChip(
+                                    selected = useGemini,
+                                    onClick = { useGemini = true },
+                                    label = { Text("Gemini") }
+                                )
+                            }
+                        }
+                    }
                     item(key = "rule_result") {
                         RuleResult(
                             cloudAvailable = cloudAvailable,
@@ -236,9 +257,14 @@ fun AiStudioScreen(
                             },
                             onSpeak = { text ->
                                 if (isSpeakingTts) viewModel.stopSpeaking()
-                                else viewModel.speakText(text)
+                                else viewModel.speakText(text, strings.isArabic)
                             }
                         )
+                    }
+                    item(key = "manual_shortcut") {
+                        TextButton(onClick = onOpenManualEditor) {
+                            Text(if (strings.isArabic) "إنشاء يدوي" else "Create manually")
+                        }
                     }
                     if (cloudAvailable && ruleAiState is RuleAiState.Idle) {
                         item(key = "app_actions_card") { AssistantActions() }
@@ -263,10 +289,10 @@ fun AiStudioScreen(
                             deepThinkState = deepThinkState,
                             isSpeakingTts = isSpeakingTts,
                             ttsError = ttsError,
-                            onAnalyze = viewModel::analyzeWithHighThinking,
+                            onAnalyze = { viewModel.analyzeWithHighThinking(it, strings.isArabic) },
                             onSpeak = { text ->
                                 if (isSpeakingTts) viewModel.stopSpeaking()
-                                else viewModel.speakText(text)
+                                else viewModel.speakText(text, strings.isArabic)
                             }
                         )
                     }
@@ -286,22 +312,27 @@ fun AiStudioScreen(
             ShortcutComposer(
                 prompt = promptText,
                 onPromptChange = viewModel::updatePromptText,
-                cloudAvailable = cloudAvailable,
-                recording = isRecordingMic,
-                transcribing = isTranscribing,
-                transcriptionError = transcriptionError,
+                dictationUnavailable = dictationUnavailable,
                 generating = ruleAiState is RuleAiState.Loading,
-                sendEnabled = !isLoadingApps && promptText.isNotBlank() && !isRecordingMic &&
-                    !isTranscribing && ruleAiState !is RuleAiState.Loading &&
+                useGemini = cloudAvailable && useGemini,
+                sendEnabled = !isLoadingApps && promptText.isNotBlank() && ruleAiState !is RuleAiState.Loading &&
                     (ruleAiState as? RuleAiState.Success)?.saving != true,
                 onToggleMic = {
-                    if (isRecordingMic) viewModel.stopAndTranscribe(strings.isArabic)
-                    else runWithMicPermission { viewModel.startVoiceDictation() }
+                    try {
+                        dictationUnavailable = false
+                        dictate.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (strings.isArabic) "ar" else "en")
+                            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                        })
+                    } catch (_: ActivityNotFoundException) {
+                        dictationUnavailable = true
+                    }
                 },
                 onSend = {
                     submittedPrompt = promptText.trim()
                     focusManager.clearFocus()
-                    viewModel.generateRule(installedApps, strings.isArabic)
+                    viewModel.generateRule(installedApps, strings.isArabic, useGemini)
                 },
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
             )
@@ -310,7 +341,7 @@ fun AiStudioScreen(
 }
 
 @Composable
-private fun ShortcutStartCard(onUseExample: (String) -> Unit, onOpenManualEditor: () -> Unit) {
+private fun ShortcutStartCard(onUseExample: (String) -> Unit) {
     val strings = LocalAppStrings.current
     val example = if (strings.isArabic) "شغّل VPN لما أفتح ChatGPT وافصله لما أطلع"
         else "Connect VPN when I open ChatGPT and disconnect when I leave"
@@ -318,28 +349,12 @@ private fun ShortcutStartCard(onUseExample: (String) -> Unit, onOpenManualEditor
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.padding(12.dp).size(24.dp))
-        }
         Text(
-            if (strings.isArabic) "شو بدك يعمل الروتين؟" else "What should your routine do?",
-            style = MaterialTheme.typography.headlineMedium
-        )
-        Text(
-            if (strings.isArabic) "اكتب اسم التطبيق ومتى بدك يتصل الـ VPN أو ينفصل."
-            else "Include the app name and when the VPN should connect or disconnect.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (strings.isArabic) "روتين جديد" else "New routine",
+            style = MaterialTheme.typography.titleLarge
         )
         OutlinedButton(onClick = { onUseExample(example) }, modifier = Modifier.fillMaxWidth()) {
             Text(example)
-        }
-        TextButton(onClick = onOpenManualEditor) {
-            Text(if (strings.isArabic) "إنشاء يدوي" else "Create manually")
         }
     }
 }
@@ -348,11 +363,9 @@ private fun ShortcutStartCard(onUseExample: (String) -> Unit, onOpenManualEditor
 private fun ShortcutComposer(
     prompt: String,
     onPromptChange: (String) -> Unit,
-    cloudAvailable: Boolean,
-    recording: Boolean,
-    transcribing: Boolean,
-    transcriptionError: String?,
+    dictationUnavailable: Boolean,
     generating: Boolean,
+    useGemini: Boolean,
     sendEnabled: Boolean,
     onToggleMic: () -> Unit,
     onSend: () -> Unit,
@@ -370,8 +383,8 @@ private fun ShortcutComposer(
             OutlinedTextField(
                 value = prompt,
                 onValueChange = onPromptChange,
-                label = { Text(if (strings.isArabic) "اوصف الروتين" else "Describe a routine") },
-                maxLines = 4,
+                placeholder = { Text(if (strings.isArabic) "اكتب شو بدك يعمل الروتين" else "Describe your routine") },
+                maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent
@@ -383,42 +396,39 @@ private fun ShortcutComposer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (cloudAvailable) {
-                    FilledTonalIconButton(
-                        onClick = onToggleMic,
-                        enabled = !transcribing && !generating,
-                        modifier = Modifier.size(48.dp).testTag("ai_mic_transcribe_btn")
-                    ) {
-                        Icon(
-                            if (recording) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = if (recording) strings.aiStopRecording else strings.aiMicTranscribe
-                        )
-                    }
+                FilledTonalIconButton(
+                    onClick = onToggleMic,
+                    enabled = !generating,
+                    modifier = Modifier.size(48.dp).testTag("ai_mic_transcribe_btn")
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = if (strings.isArabic) "إملاء الهاتف" else "Phone dictation")
                 }
-                val status = when {
-                    transcribing -> strings.aiTranscribing
-                    recording -> if (strings.isArabic) "جارٍ التسجيل…" else "Recording…"
-                    generating -> strings.aiGenerating
-                    else -> transcriptionError.orEmpty()
-                }
-                Text(
-                    text = status,
-                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (!transcriptionError.isNullOrBlank() && status == transcriptionError) colors.error
-                    else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                FilledIconButton(
+                Spacer(Modifier.weight(1f))
+                Button(
                     onClick = onSend,
                     enabled = sendEnabled,
-                    modifier = Modifier.size(48.dp).testTag("ai_generate_rule_btn")
+                    modifier = Modifier.testTag("ai_generate_rule_btn")
                 ) {
                     if (generating) {
-                        CircularProgressIndicator(modifier = Modifier.size(19.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.aiGenerateRuleButton)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
                     }
+                    Text(when {
+                        generating -> strings.aiGenerating
+                        useGemini -> if (strings.isArabic) "إرسال إلى Gemini" else "Ask Gemini"
+                        else -> if (strings.isArabic) "إنشاء محلي" else "Build on device"
+                    })
                 }
+            }
+            if (dictationUnavailable) {
+                Text(
+                    if (strings.isArabic) "ما في خدمة إملاء على الهاتف. اكتب الطلب أو استخدم إملاء لوحة المفاتيح."
+                    else "Phone dictation is unavailable. Type the request or use keyboard dictation.",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }
@@ -515,7 +525,9 @@ private fun RuleResult(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            strings.aiDraftPreviewTitle,
+                            if (ruleAiState.isLocal) {
+                                if (strings.isArabic) "معاينة محلية" else "On-device preview"
+                            } else strings.aiDraftPreviewTitle,
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -617,17 +629,6 @@ private fun LiveVoiceTabContent(
     val isConnected = liveVoiceState is LiveVoiceUiState.Connected
     val isConnecting = liveVoiceState is LiveVoiceUiState.Connecting
 
-    val infiniteTransition = rememberInfiniteTransition(label = "live_orb")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isConnected) 1.18f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -649,8 +650,7 @@ private fun LiveVoiceTabContent(
 
             Box(
                 modifier = Modifier
-                    .size(116.dp)
-                    .scale(pulseScale)
+                    .size(72.dp)
                     .clip(CircleShape)
                     .background(
                         if (isConnected) StatusConnected.copy(alpha = 0.22f)
@@ -662,7 +662,7 @@ private fun LiveVoiceTabContent(
                     imageVector = Icons.Default.GraphicEq,
                     contentDescription = null,
                     tint = if (isConnected) StatusConnected else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
 

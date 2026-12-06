@@ -40,6 +40,24 @@ class LocalVpnRuleParserTest {
     }
 
     @Test
+    fun punctuationWorksWithoutBreakingPackageNames() {
+        val draft = checkNotNull(LocalVpnRuleParser.parse(
+            "Connect VPN when I open com.openai.chatgpt. Disconnect when I leave.",
+            listOf(chatGpt, proton),
+            arabic = false
+        ))
+        assertEquals(listOf(chatGpt), draft.matchedTargetApps)
+        assertTrue(draft.disconnectOnClose)
+    }
+
+    @Test
+    fun localParserDeclinesNegatedOrMixedRequests() {
+        val apps = listOf(chatGpt, proton)
+        assertNull(LocalVpnRuleParser.parse("لا تشغل VPN لما أفتح ChatGPT", apps, arabic = true))
+        assertNull(LocalVpnRuleParser.parse("شغل VPN وارفع السطوع لما أفتح ChatGPT", apps, arabic = true))
+    }
+
+    @Test
     fun explicitVpnAndKeepConnectedAreRespected() {
         val draft = checkNotNull(LocalVpnRuleParser.parse(
             "Connect WireGuard when I open Google Play and do not disconnect when I leave",

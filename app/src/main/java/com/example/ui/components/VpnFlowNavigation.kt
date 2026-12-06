@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,9 +32,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -167,7 +162,7 @@ fun VpnFlowBottomNavigationBar(
                     }
                 },
                 icon = {
-                    ExpressiveNavIcon(
+                    DestinationIcon(
                         destination = dest,
                         selected = selected
                     )
@@ -219,7 +214,7 @@ fun VpnFlowNavigationRail(
                     }
                 },
                 icon = {
-                    ExpressiveNavIcon(
+                    DestinationIcon(
                         destination = dest,
                         selected = selected
                     )
@@ -239,24 +234,11 @@ fun VpnFlowNavigationRail(
 }
 
 @Composable
-private fun ExpressiveNavIcon(
+private fun DestinationIcon(
     destination: TopLevelDestination,
     selected: Boolean
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "nav_icon_scale_${destination.route}"
-    )
-
     val iconVector = if (selected) destination.selectedIcon else destination.unselectedIcon
-    val iconModifier = Modifier.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
 
     if (destination.showAttentionBadge) {
         BadgedBox(
@@ -273,15 +255,13 @@ private fun ExpressiveNavIcon(
         ) {
             Icon(
                 imageVector = iconVector,
-                contentDescription = destination.label,
-                modifier = iconModifier
+                contentDescription = destination.label
             )
         }
     } else {
         Icon(
             imageVector = iconVector,
-            contentDescription = destination.label,
-            modifier = iconModifier
+            contentDescription = destination.label
         )
     }
 }

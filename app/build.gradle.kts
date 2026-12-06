@@ -31,8 +31,8 @@ android {
     applicationId = "com.aistudio.vpnflow.qmkxzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.3.0"
+    versionCode = 7
+    versionName = "1.3.1"
 
     buildConfigField("String", "FIREBASE_RECAPTCHA_SITE_KEY", "\"$firebaseSiteKey\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -127,6 +127,7 @@ dependencies {
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+  implementation(libs.kotlinx.coroutines.play.services)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
