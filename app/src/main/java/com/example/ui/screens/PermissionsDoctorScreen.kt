@@ -68,6 +68,7 @@ fun PermissionsDoctorScreen(
     oemManager: OemCompatibilityManager,
     onRefresh: () -> Unit,
     onOpenBatteryDoctor: () -> Unit,
+    onOpenMaintenance: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -149,6 +150,9 @@ fun PermissionsDoctorScreen(
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = strings.refreshLabel)
                             }
+                        }
+                        Button(onClick = onOpenMaintenance, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (strings.isArabic) "فحص التطبيقات والتنظيف" else "App security & cleanup")
                         }
                         FilledTonalButton(
                             onClick = onOpenBatteryDoctor,

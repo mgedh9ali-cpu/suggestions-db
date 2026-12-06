@@ -43,6 +43,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -148,42 +149,55 @@ class DashboardViewModel @Inject constructor(
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
 
-    private val _isLoadingApps = MutableStateFlow(false)
+    private val _isLoadingApps = MutableStateFlow(true)
+    private var installedAppsRequested = false
     val isLoadingApps: StateFlow<Boolean> = _isLoadingApps.asStateFlow()
 
     private val _deviceHealth = MutableStateFlow(oemManager.inspectDeviceHealth())
     val deviceHealth: StateFlow<DeviceHealthStatus> = _deviceHealth.asStateFlow()
 
-    private val _batteryTelemetry = MutableStateFlow(batteryHealthMonitor.inspect())
-    val batteryTelemetry: StateFlow<SystemBatteryTelemetry> = _batteryTelemetry.asStateFlow()
+    private val _batteryTelemetry = MutableStateFlow<SystemBatteryTelemetry?>(null)
+    val batteryTelemetry: StateFlow<SystemBatteryTelemetry?> = _batteryTelemetry.asStateFlow()
 
     private val _homeVoiceState = MutableStateFlow<HomeVoiceUiState>(HomeVoiceUiState.Idle)
     val homeVoiceState: StateFlow<HomeVoiceUiState> = _homeVoiceState.asStateFlow()
 
     init {
-        refreshInstalledApps()
-        refreshDeviceHealth()
         syncForegroundService()
     }
 
-    fun refreshInstalledApps() {
+    fun ensureInstalledApps() {
+        if (installedAppsRequested) return
+        installedAppsRequested = true
         viewModelScope.launch {
             _isLoadingApps.value = true
-            _installedApps.value = withContext(Dispatchers.IO) {
-                appsProvider.loadLaunchableApps()
+            try {
+                _installedApps.value = appsProvider.loadLaunchableApps()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to read launchable apps", e)
+                installedAppsRequested = false
+            } finally {
+                _isLoadingApps.value = false
             }
-            _isLoadingApps.value = false
         }
     }
 
+    private var healthRefresh: Job? = null
     fun refreshDeviceHealth() {
-        _deviceHealth.value = oemManager.inspectDeviceHealth()
-        _batteryTelemetry.value = batteryHealthMonitor.inspect()
+        if (healthRefresh?.isActive == true) return
+        healthRefresh = viewModelScope.launch {
+            _deviceHealth.value = withContext(Dispatchers.IO) { oemManager.inspectDeviceHealth() }
+        }
     }
 
+    private var batteryRefresh: Job? = null
     fun refreshBatteryTelemetry() {
-        _batteryTelemetry.value = batteryHealthMonitor.inspect()
-        _deviceHealth.value = oemManager.inspectDeviceHealth()
+        if (batteryRefresh?.isActive == true) return
+        batteryRefresh = viewModelScope.launch {
+            _batteryTelemetry.value = withContext(Dispatchers.IO) { batteryHealthMonitor.inspect() }
+        }
     }
 
     fun executeBatteryAction(action: BatterySettingsAction): Boolean {
@@ -396,7 +410,7 @@ class DashboardViewModel @Inject constructor(
     fun resolveAppLabel(pkg: String): String {
         if (pkg.isBlank()) return ""
         return _installedApps.value.firstOrNull { it.packageName == pkg }?.label
-            ?: appsProvider.getAppLabel(pkg)
+            ?: pkg
     }
 
     fun startHomeVoiceCommand() {

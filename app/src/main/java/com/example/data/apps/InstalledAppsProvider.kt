@@ -54,16 +54,12 @@ class InstalledAppsProvider(private val context: Context) {
             val lowerPkg = pkg.lowercase()
             val lowerLabel = label.lowercase()
             val isVpn = vpnKeywords.any { lowerPkg.contains(it) || lowerLabel.contains(it) }
-            val bitmap = runCatching {
-                drawableToImageBitmap(resolveInfo.loadIcon(pm))
-            }.getOrNull()
-
             results.add(
                 InstalledAppInfo(
                     packageName = pkg,
                     label = label,
                     isLikelyVpn = isVpn,
-                    icon = bitmap
+                    icon = null
                 )
             )
         }
@@ -87,16 +83,12 @@ class InstalledAppsProvider(private val context: Context) {
             if (launchIntent == null && !isVpn && pkg != "com.android.vending") continue
 
             val label = pm.getApplicationLabel(appInfo).toString().trim().ifEmpty { pkg }
-            val bitmap = runCatching {
-                drawableToImageBitmap(pm.getApplicationIcon(appInfo))
-            }.getOrNull()
-
             results.add(
                 InstalledAppInfo(
                     packageName = pkg,
                     label = label,
                     isLikelyVpn = isVpn,
-                    icon = bitmap
+                    icon = null
                 )
             )
         }
@@ -118,6 +110,10 @@ class InstalledAppsProvider(private val context: Context) {
             }
             pm.getApplicationLabel(info).toString()
         }.getOrDefault(packageName)
+    }
+
+    suspend fun loadIcon(packageName: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching { drawableToImageBitmap(context.packageManager.getApplicationIcon(packageName)) }.getOrNull()
     }
 
     private fun drawableToImageBitmap(drawable: Drawable): ImageBitmap {

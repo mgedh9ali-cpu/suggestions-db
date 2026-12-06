@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,18 +70,21 @@ import com.example.ui.screens.AiStudioScreen
 import com.example.ui.screens.AnalyticsDashboardScreen
 import com.example.ui.screens.BatteryDoctorScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.DeviceMaintenanceScreen
 import com.example.ui.screens.PermissionsDoctorScreen
 import com.example.ui.screens.RuleEditorScreen
 import com.example.ui.screens.TemplatesAndLogsScreen
 import com.example.ui.theme.VpnFlowTheme
 import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.DashboardViewModel
+import com.example.ui.viewmodel.DeviceMaintenanceViewModel
 import dagger.hilt.android.AndroidEntryPoint
 
 object VpnFlowRoutes {
     const val HOME = "home"
     const val AI_STUDIO = "ai_studio"
     const val DOCTOR = "doctor"
+    const val MAINTENANCE = "maintenance"
     const val BATTERY_DOCTOR = "battery_doctor"
     const val ANALYTICS = "analytics"
     const val HUB = "hub"
@@ -208,9 +212,14 @@ private fun VpnFlowAppShell(
     val installedApps by dashboardVm.installedApps.collectAsStateWithLifecycle()
     val isLoadingApps by dashboardVm.isLoadingApps.collectAsStateWithLifecycle()
     val deviceHealth by dashboardVm.deviceHealth.collectAsStateWithLifecycle()
-    val batteryTelemetry by dashboardVm.batteryTelemetry.collectAsStateWithLifecycle()
-    val analyticsSummary by dashboardVm.analyticsSummary.collectAsStateWithLifecycle()
     val homeVoiceState by dashboardVm.homeVoiceState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(currentRoute, rules.isNotEmpty()) {
+        if (currentRoute == VpnFlowRoutes.RULE_EDITOR || currentRoute == VpnFlowRoutes.AI_STUDIO ||
+            (currentRoute == VpnFlowRoutes.HOME && rules.isNotEmpty())) {
+            dashboardVm.ensureInstalledApps()
+        }
+    }
 
     val runningRuleId by dashboardVm.runningRuleId.collectAsStateWithLifecycle()
     val restorableRuleId by dashboardVm.restorableRuleId.collectAsStateWithLifecycle()
@@ -252,7 +261,16 @@ private fun VpnFlowAppShell(
             }
         },
         topBar = {
-            if (isTopLevelRoute) {
+            if (currentRoute == VpnFlowRoutes.MAINTENANCE) {
+                TopAppBar(
+                    title = { Text(if (strings.isArabic) "فحص وصيانة" else "Device maintenance") },
+                    navigationIcon = {
+                        IconButton(onClick = { navController.popBackStack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                        }
+                    }
+                )
+            } else if (isTopLevelRoute) {
                 TopAppBar(
                     title = {
                         Text(
@@ -410,13 +428,29 @@ private fun VpnFlowAppShell(
                                 deviceHealth = deviceHealth,
                                 oemManager = dashboardVm.oemManager,
                                 onRefresh = dashboardVm::refreshDeviceHealth,
+                                onOpenMaintenance = { navController.navigate(VpnFlowRoutes.MAINTENANCE) },
                                 onOpenBatteryDoctor = { navController.navigate(VpnFlowRoutes.BATTERY_DOCTOR) }
                             )
                         }
 
+                        composable(VpnFlowRoutes.MAINTENANCE) {
+                            val maintenanceVm: DeviceMaintenanceViewModel = hiltViewModel()
+                            val state by maintenanceVm.state.collectAsStateWithLifecycle()
+                            DeviceMaintenanceScreen(state, maintenanceVm::scan, maintenanceVm::clean)
+                        }
+
                         composable(VpnFlowRoutes.BATTERY_DOCTOR) {
+                            val batteryTelemetry by dashboardVm.batteryTelemetry.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) { dashboardVm.refreshBatteryTelemetry() }
+                            val telemetry = batteryTelemetry
+                            if (telemetry == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                                return@composable
+                            }
                             BatteryDoctorScreen(
-                                telemetry = batteryTelemetry,
+                                telemetry = telemetry,
                                 onRefresh = dashboardVm::refreshBatteryTelemetry,
                                 onExecuteAction = { action ->
                                     if (!dashboardVm.executeBatteryAction(action)) showMessage(unsupportedSettings)
@@ -426,9 +460,19 @@ private fun VpnFlowAppShell(
                         }
 
                         composable(VpnFlowRoutes.ANALYTICS) {
+                            val analyticsSummary by dashboardVm.analyticsSummary.collectAsStateWithLifecycle()
+                            val batteryTelemetry by dashboardVm.batteryTelemetry.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) { dashboardVm.refreshBatteryTelemetry() }
+                            val telemetry = batteryTelemetry
+                            if (telemetry == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                                return@composable
+                            }
                             AnalyticsDashboardScreen(
                                 summary = analyticsSummary,
-                                batteryTelemetry = batteryTelemetry,
+                                batteryTelemetry = telemetry,
                                 onTriggerPanicMode = {
                                     dashboardVm.activatePanicMode(clearSensitiveLogs = false, isArabic = prefs.isArabic)
                                     Toast.makeText(context, strings.panicModeActivatedToast, Toast.LENGTH_SHORT).show()
