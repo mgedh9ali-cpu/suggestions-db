@@ -83,6 +83,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -153,8 +154,11 @@ fun HomeScreen(
     val activeCount by remember(rules) {
         derivedStateOf { rules.count { it.isEnabled } }
     }
-    val filteredRules by remember(rules, selectedFilter) {
-        derivedStateOf { filterAutomationRules(rules, selectedFilter) }
+    var manualOnly by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val filteredRules = remember(rules, selectedFilter, manualOnly, runningRuleId) {
+        filterAutomationRules(rules, selectedFilter)
+            .filter { manualOnly == null || (it.triggerType == TriggerType.MANUAL_SHORTCUT.key) == manualOnly }
+            .sortedByDescending { it.id == runningRuleId }
     }
     val needsAppAccess = rules.any {
         it.isEnabled && (it.triggerType == TriggerType.APP_OPEN_CLOSE.key || it.vpnAppPackage.isNotBlank())
@@ -224,20 +228,12 @@ fun HomeScreen(
             }
 
             item(key = "device_tools") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HomeToolButton(
-                        text = if (strings.isArabic) "القوالب والسجل" else "Templates & log",
-                        icon = Icons.Default.History,
-                        onClick = onOpenTemplatesAndLogs,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HomeToolButton(
-                        text = if (strings.isArabic) "فحص البطارية" else "Battery check",
-                        icon = Icons.Default.BatterySaver,
-                        onClick = onOpenBatteryDoctor,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                HomeToolButton(
+                    text = if (strings.isArabic) "استكشف قوالب الروتينات" else "Explore routine templates",
+                    icon = Icons.Default.History,
+                    onClick = onOpenTemplatesAndLogs,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             item(key = "rules_header") {
@@ -260,6 +256,10 @@ fun HomeScreen(
                                 )
                             }
                             DropdownMenu(expanded = showTools, onDismissRequest = { showTools = false }) {
+                                RoutineMenuItem(strings.batteryDoctorButton, Icons.Default.BatterySaver) {
+                                    showTools = false
+                                    onOpenBatteryDoctor()
+                                }
                                 RoutineMenuItem(strings.analyticsButton, Icons.Default.Analytics) {
                                     showTools = false
                                     onOpenAnalytics()
@@ -296,6 +296,21 @@ fun HomeScreen(
                     }
 
                     if (rules.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf(null, true, false), key = { it?.toString() ?: "all_types" }) { manual ->
+                                FilterChip(
+                                    selected = manualOnly == manual,
+                                    onClick = { manualOnly = manual },
+                                    label = {
+                                        Text(when (manual) {
+                                            true -> if (strings.isArabic) "اختصارات يدوية" else "Manual shortcuts"
+                                            false -> if (strings.isArabic) "روتينات تلقائية" else "Automations"
+                                            null -> if (strings.isArabic) "كل الأنواع" else "All types"
+                                        })
+                                    }
+                                )
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(
                                 items = RuleFilterCategory.entries,
@@ -629,7 +644,8 @@ private fun AutomationRuleCard(
         TriggerType.MANUAL_SHORTCUT -> strings.triggerManualShortcut
     }
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    val containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+    val containerColor = if (isSelected || isRunning) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surface
 
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -673,6 +689,13 @@ private fun AutomationRuleCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (isRunning) {
+                        Text(
+                            if (strings.isArabic) "قيد التنفيذ" else "Running now",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                     Text(
                         text = triggerLabel,
                         style = MaterialTheme.typography.bodySmall,

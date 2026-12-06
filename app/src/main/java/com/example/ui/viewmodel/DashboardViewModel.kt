@@ -35,7 +35,6 @@ import com.example.data.repository.AutomationRuleRepository
 import com.example.data.repository.ExecutionLogRepository
 import com.example.data.repository.NotificationRuleRepository
 import com.example.data.share.WorkflowShareManager
-import com.example.data.templates.StarterTemplateItem
 import com.example.domain.usecase.ComputeAnalyticsUseCase
 import com.example.domain.usecase.PanicModeResult
 import com.example.domain.usecase.PanicModeUseCase
@@ -320,46 +319,6 @@ class DashboardViewModel @Inject constructor(
             if (routineRunner.hasSnapshot(rule.id)) _restorableRuleId.value = rule.id
             else if (_restorableRuleId.value == rule.id) _restorableRuleId.value = null
             _runningRuleId.value = null
-        }
-    }
-
-    fun installStarterTemplate(
-        template: StarterTemplateItem,
-        isArabic: Boolean,
-        onDone: () -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            if (template.isNotificationTemplate) {
-                template.buildNotificationRule()?.let { notifRule ->
-                    notificationRuleRepository.saveRule(notifRule)
-                    logRepository.log(
-                        workflowName = notifRule.ruleName,
-                        actionType = "Template Installed",
-                        status = ExecutionStatus.SUCCESS,
-                        detailMessage = "Installed notification template: ${notifRule.ruleName}"
-                    )
-                }
-            } else {
-                val apps = _installedApps.value
-                val matchedTargets = apps.filter { app ->
-                    val hay = "${app.label} ${app.packageName}".lowercase()
-                    template.appHints.any { hint -> hay.contains(hint.lowercase()) }
-                }.map { it.packageName }
-                val vpnApp = apps.firstOrNull { it.isLikelyVpn }
-                template.buildAutomationRule(matchedTargets, vpnApp)?.let { rule ->
-                    val localizedRule = rule.copy(
-                        ruleName = if (isArabic) template.titleAr else template.titleEn
-                    )
-                    ruleRepository.saveRule(localizedRule)
-                    logRepository.log(
-                        workflowName = localizedRule.ruleName,
-                        actionType = "Template Installed",
-                        status = ExecutionStatus.SUCCESS,
-                        detailMessage = "Installed automation template: ${localizedRule.ruleName}"
-                    )
-                }
-            }
-            onDone()
         }
     }
 

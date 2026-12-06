@@ -193,12 +193,12 @@ class OemCompatibilityManager(private val context: Context) {
         return if (isArabic) {
             when (oem) {
                 OemFamily.XIAOMI -> listOf(
-                    "افتح تطبيق الحماية (Security) ← الأذونات ← التشغيل التلقائي (Autostart) وفعّل VpnFlow.",
-                    "من شاشة التطبيقات الحديثة (Recents)، اضغط مطولاً على VpnFlow واختر رمز القفل 🔒.",
+                    "افتح تطبيق الحماية (Security) ← الأذونات ← التشغيل التلقائي (Autostart) وفعّل مدار.",
+                    "من شاشة التطبيقات الحديثة (Recents)، اضغط مطولاً على مدار واختر رمز القفل 🔒.",
                     "في معلومات التطبيق ← موفر البطارية، اختر «لا توجد قيود» (No restrictions)."
                 )
                 OemFamily.SAMSUNG -> listOf(
-                    "افتح الإعدادات ← البطارية ← حدود استخدام الخلفية ← التطبيقات التي لا تدخل في السكون أبداً، وأضف VpnFlow.",
+                    "افتح الإعدادات ← البطارية ← حدود استخدام الخلفية ← التطبيقات التي لا تدخل في السكون أبداً، وأضف مدار.",
                     "في معلومات التطبيق ← البطارية، اختر «غير مقيّد» (Unrestricted)."
                 )
                 OemFamily.OPPO_REALME -> listOf(
@@ -206,11 +206,11 @@ class OemCompatibilityManager(private val context: Context) {
                     "اسحب بطاقة التطبيق للأسفل من شاشة المهام الحديثة لقفلها في الذاكرة."
                 )
                 OemFamily.VIVO -> listOf(
-                    "افتح iManager ← إدارة التطبيقات ← التشغيل التلقائي ← فعّل VpnFlow.",
+                    "افتح iManager ← إدارة التطبيقات ← التشغيل التلقائي ← فعّل مدار.",
                     "من الإعدادات ← البطارية ← استهلاك الطاقة في الخلفية ← اختر «استهلاك مرتفع للخلفية»."
                 )
                 OemFamily.HUAWEI -> listOf(
-                    "افتح الإعدادات ← البطارية ← تشغيل التطبيقات ← أوقف الإدارة التلقائية لـ VpnFlow وفعّل الخيارات الثلاثة يدوياً."
+                    "افتح الإعدادات ← البطارية ← تشغيل التطبيقات ← أوقف الإدارة التلقائية لـ مدار وفعّل الخيارات الثلاثة يدوياً."
                 )
                 OemFamily.STOCK_OTHER -> listOf(
                     "من معلومات التطبيق ← البطارية، اختر «غير مقيّد» (Unrestricted).",
@@ -220,24 +220,24 @@ class OemCompatibilityManager(private val context: Context) {
         } else {
             when (oem) {
                 OemFamily.XIAOMI -> listOf(
-                    "Open Security app -> Permissions -> Autostart -> Enable VpnFlow.",
-                    "In Recent Apps, long-press VpnFlow and tap the Lock icon.",
+                    "Open Security app -> Permissions -> Autostart -> Enable Madar.",
+                    "In Recent Apps, long-press Madar and tap the Lock icon.",
                     "In App Info -> Battery saver, select 'No restrictions'."
                 )
                 OemFamily.SAMSUNG -> listOf(
-                    "Open Settings -> Battery -> Background usage limits -> Never sleeping apps -> Add VpnFlow.",
+                    "Open Settings -> Battery -> Background usage limits -> Never sleeping apps -> Add Madar.",
                     "In App Info -> Battery, choose 'Unrestricted'."
                 )
                 OemFamily.OPPO_REALME -> listOf(
                     "Open App Info -> Battery usage -> Enable 'Allow background activity' and 'Allow auto-launch'.",
-                    "Lock VpnFlow in Recent Apps so ColorOS never kills the monitor."
+                    "Lock Madar in Recent Apps so ColorOS never kills the monitor."
                 )
                 OemFamily.VIVO -> listOf(
-                    "Open iManager -> App manager -> Autostart -> Enable VpnFlow.",
+                    "Open iManager -> App manager -> Autostart -> Enable Madar.",
                     "In Settings -> Battery -> Background power consumption -> Select 'High background power usage'."
                 )
                 OemFamily.HUAWEI -> listOf(
-                    "Open Settings -> Battery -> App launch -> Switch VpnFlow to Manage manually and enable all 3 toggles."
+                    "Open Settings -> Battery -> App launch -> Switch Madar to Manage manually and enable all 3 toggles."
                 )
                 OemFamily.STOCK_OTHER -> listOf(
                     "In App Info -> Battery, choose 'Unrestricted'.",

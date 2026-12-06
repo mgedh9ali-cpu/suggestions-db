@@ -234,7 +234,7 @@ class AiAutomationRepository {
             },
             systemInstruction = content {
                 text(
-                    "You are VpnFlow's voice command router for Android VPN & app automation. " +
+                    "You are Madar's voice command router for Android VPN & app automation. " +
                         "Given a spoken command (Arabic or English), the user's saved rules, and installed apps: " +
                         "1) Choose TRIGGER_RULE if the user asks to run, start, connect, stop, disconnect, enable, disable, or toggle an existing rule (e.g., 'شغّل اختصار تيليغرام', 'activate Telegram VPN', 'stop reading rule'). Pick the closest existing rule name in matchedRuleName and choose CONNECT/DISCONNECT/ENABLE/DISABLE/TOGGLE. " +
                         "2) Choose CREATE_RULE if the user describes a new automation (e.g., 'لما افتح تيك توك شغل وايرغارد', 'create a rule for YouTube with ProtonVPN'). Map Arabic app names to standard names. " +
@@ -605,7 +605,7 @@ class AiAutomationRepository {
             ),
             systemInstruction = content {
                 text(
-                    "You are VpnFlow Voice Assistant. $langNote " +
+                    "You are Madar Voice Assistant. $langNote " +
                         "Help the user automate VPN apps when opening/closing apps and diagnose OEM battery issues. " +
                         "Current saved rules: $rulesSummary"
                 )

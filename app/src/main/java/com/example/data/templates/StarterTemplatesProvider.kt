@@ -22,6 +22,26 @@ data class StarterTemplateItem(
 
 object StarterTemplatesProvider {
 
+    fun buildEditableDraft(
+        template: StarterTemplateItem,
+        apps: List<InstalledAppInfo>,
+        isArabic: Boolean
+    ): AutomationRule? {
+        val targets = apps.filter { app ->
+            !app.isLikelyVpn && template.appHints.any { hint ->
+                app.label.contains(hint, ignoreCase = true) || app.packageName.contains(hint, ignoreCase = true)
+            }
+        }.map { it.packageName }
+        val draft = template.buildAutomationRule(targets, null) ?: return null
+        val vpn = if (draft.vpnAppPackage.isNotBlank()) apps.filter { it.isLikelyVpn }.singleOrNull() else null
+        return draft.copy(
+            ruleName = if (isArabic) template.titleAr else template.titleEn,
+            targetAppPackages = targets,
+            vpnAppPackage = vpn?.packageName.orEmpty(),
+            vpnAppLabel = vpn?.label.orEmpty()
+        )
+    }
+
     fun getTemplates(): List<StarterTemplateItem> = listOf(
         StarterTemplateItem(
             id = "tpl_study_mode",
@@ -41,6 +61,29 @@ object StarterTemplatesProvider {
                     targetBrightnessPercent = 35,
                     targetMediaVolumePercent = 20,
                     enableDndOnOpen = true
+                )
+            }
+        ),
+        StarterTemplateItem(
+            id = "tpl_evening_mode",
+            titleAr = "تهيئة المساء",
+            titleEn = "Evening wind-down",
+            descriptionAr = "كل يوم الساعة 10 مساءً، يخفض سطوع الشاشة وصوت الوسائط.",
+            descriptionEn = "Lowers display brightness and media volume every day at 10 p.m.",
+            categoryAr = "الأوضاع",
+            categoryEn = "Modes",
+            buildAutomationRule = { _, _ ->
+                AutomationRule(
+                    ruleName = "Evening wind-down",
+                    triggerType = TriggerType.SCHEDULED_TIME.key,
+                    scheduledHour = 22,
+                    scheduledMinute = 0,
+                    targetAppPackages = emptyList(),
+                    vpnAppPackage = "",
+                    vpnAppLabel = "",
+                    autoRestoreState = false,
+                    targetBrightnessPercent = 20,
+                    targetMediaVolumePercent = 15
                 )
             }
         ),

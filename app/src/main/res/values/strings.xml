@@ -1,14 +1,14 @@
 <resources>
     <string name="routines_tile_label">Routines</string>
-    <string name="app_name">VpnFlow</string>
-    <string name="accessibility_service_label">VpnFlow Automation Engine</string>
+    <string name="app_name">Madar</string>
+    <string name="accessibility_service_label">Madar Automation Engine</string>
     <string name="accessibility_service_description">Detects when selected apps open or close to automatically trigger your chosen VPN app, while ignoring system overlays and keyboards.</string>
     <string name="shortcut_toggle_short">Toggle VPN Rules</string>
-    <string name="shortcut_toggle_long">Toggle VpnFlow automation rules</string>
+    <string name="shortcut_toggle_long">Toggle Madar automation rules</string>
     <string name="shortcut_ai_short">AI Rule Creator</string>
     <string name="shortcut_ai_long">Create automation rule with Gemini AI</string>
-    <string name="fgs_channel_name">VpnFlow Automation Service</string>
+    <string name="fgs_channel_name">Madar Automation Service</string>
     <string name="fgs_channel_desc">Keeps VPN automation rules active in the background</string>
-    <string name="fgs_notification_title">VpnFlow Guard Active</string>
-    <string name="notification_listener_label">VpnFlow Notification Trigger</string>
+    <string name="fgs_notification_title">Madar automation is running</string>
+    <string name="notification_listener_label">Madar Notification Trigger</string>
 </resources>

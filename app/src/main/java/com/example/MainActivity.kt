@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -58,6 +59,7 @@ import com.example.automation.VpnMonitorForegroundService
 import kotlinx.coroutines.launch
 import com.example.data.local.AutomationRule
 import com.example.data.local.TriggerType
+import com.example.data.templates.StarterTemplatesProvider
 import com.example.ui.components.VpnFlowAdaptiveScaffold
 import com.example.ui.components.buildTopLevelDestinations
 import com.example.ui.i18n.ArabicStrings
@@ -82,8 +84,9 @@ object VpnFlowRoutes {
     const val BATTERY_DOCTOR = "battery_doctor"
     const val ANALYTICS = "analytics"
     const val HUB = "hub"
-    const val RULE_EDITOR = "rule_editor?ruleId={ruleId}"
+    const val RULE_EDITOR = "rule_editor?ruleId={ruleId}&templateId={templateId}"
     fun ruleEditor(ruleId: Long = -1L) = "rule_editor?ruleId=$ruleId"
+    fun templateEditor(templateId: String) = "rule_editor?templateId=${Uri.encode(templateId)}"
 }
 
 @AndroidEntryPoint
@@ -219,6 +222,7 @@ private fun VpnFlowAppShell(
     }
 
     val isTopLevelRoute = currentRoute == VpnFlowRoutes.HOME ||
+        currentRoute == VpnFlowRoutes.HUB ||
         currentRoute == VpnFlowRoutes.AI_STUDIO ||
         currentRoute == VpnFlowRoutes.DOCTOR
 
@@ -253,6 +257,7 @@ private fun VpnFlowAppShell(
                     title = {
                         Text(
                             text = when (currentRoute) {
+                                VpnFlowRoutes.HUB -> strings.hubTitle
                                 VpnFlowRoutes.AI_STUDIO -> strings.aiStudioTitle
                                 VpnFlowRoutes.DOCTOR -> strings.doctorTitle
                                 else -> strings.appTitle
@@ -361,8 +366,16 @@ private fun VpnFlowAppShell(
                             TemplatesAndLogsScreen(
                                 executionLogs = executionLogs,
                                 notificationRules = notificationRules,
-                                onInstallTemplate = { tpl ->
-                                    dashboardVm.installStarterTemplate(tpl, prefs.isArabic)
+                                onUseTemplate = { template ->
+                                    if (template.isNotificationTemplate) {
+                                        template.buildNotificationRule()?.let { draft ->
+                                            dashboardVm.saveNotificationRule(
+                                                draft.copy(ruleName = if (prefs.isArabic) template.titleAr else template.titleEn)
+                                            )
+                                        }
+                                    } else {
+                                        navController.navigate(VpnFlowRoutes.templateEditor(template.id))
+                                    }
                                 },
                                 onImportJson = { raw, password, onDone ->
                                     dashboardVm.importWorkflowJson(raw, password, onDone)
@@ -373,8 +386,7 @@ private fun VpnFlowAppShell(
                                 onClearLogs = dashboardVm::clearExecutionLogs,
                                 onFixPermission = { reason ->
                                     if (!dashboardVm.fixPermission(reason)) showMessage(unsupportedSettings)
-                                },
-                                onBack = { navController.popBackStack() }
+                                }
                             )
                         }
 
@@ -431,10 +443,24 @@ private fun VpnFlowAppShell(
                                 navArgument("ruleId") {
                                     type = NavType.LongType
                                     defaultValue = -1L
+                                },
+                                navArgument("templateId") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
                                 }
                             )
                         ) { entry ->
                             val ruleId = entry.arguments?.getLong("ruleId") ?: -1L
+                            val templateId = entry.arguments?.getString("templateId").orEmpty()
+                            val template = remember(templateId) {
+                                StarterTemplatesProvider.getTemplates().firstOrNull { it.id == templateId }
+                            }
+                            var templateDraft by remember(entry) { mutableStateOf<AutomationRule?>(null) }
+                            LaunchedEffect(template, isLoadingApps) {
+                                if (template != null && !isLoadingApps && templateDraft == null) {
+                                    templateDraft = StarterTemplatesProvider.buildEditableDraft(template, installedApps, prefs.isArabic)
+                                }
+                            }
                             var loadedRule by remember(ruleId) { mutableStateOf<AutomationRule?>(null) }
                             var isSaving by remember(ruleId) { mutableStateOf(false) }
                             var isLoadingRule by remember(ruleId) { mutableStateOf(ruleId > 0L) }
@@ -448,14 +474,14 @@ private fun VpnFlowAppShell(
                                 }
                             }
 
-                            if (isLoadingRule) {
+                            if (isLoadingRule || (template != null && templateDraft == null)) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator()
                                 }
                                 return@composable
                             }
                             RuleEditorScreen(
-                                existingRule = loadedRule,
+                                existingRule = loadedRule ?: templateDraft,
                                 installedApps = installedApps,
                                 isLoadingApps = isLoadingApps,
                                 isSaving = isSaving,

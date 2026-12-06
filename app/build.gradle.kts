@@ -31,8 +31,8 @@ android {
     applicationId = "com.aistudio.vpnflow.qmkxzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.3.1"
+    versionCode = 8
+    versionName = "1.4.0"
 
     buildConfigField("String", "FIREBASE_RECAPTCHA_SITE_KEY", "\"$firebaseSiteKey\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

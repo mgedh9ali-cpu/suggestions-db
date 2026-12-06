@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -52,13 +50,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -70,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,22 +96,20 @@ import java.util.Locale
 fun TemplatesAndLogsScreen(
     executionLogs: List<ExecutionLogEntity>,
     notificationRules: List<NotificationRuleEntity>,
-    onInstallTemplate: (StarterTemplateItem) -> Unit,
+    onUseTemplate: (StarterTemplateItem) -> Unit,
     onImportJson: (String, String?, (Boolean) -> Unit) -> Unit,
     onSaveNotificationRule: (NotificationRuleEntity) -> Unit,
     onToggleNotificationRule: (NotificationRuleEntity, Boolean) -> Unit,
     onDeleteNotificationRule: (NotificationRuleEntity) -> Unit,
     onClearLogs: () -> Unit,
-    onFixPermission: (FailedReasonCode) -> Unit,
-    onBack: () -> Unit
+    onFixPermission: (FailedReasonCode) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val haptics = rememberVpnHaptics()
     val fileScope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showPasteJsonDialog by remember { mutableStateOf(false) }
     var pendingEncryptedPayload by remember { mutableStateOf<String?>(null) }
     var showAddNotifRuleDialog by remember { mutableStateOf(false) }
@@ -156,67 +151,46 @@ fun TemplatesAndLogsScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(strings.hubTitle) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("hub_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
-                    }
-                }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab,
+            modifier = Modifier.widthIn(max = 720.dp)
+        ) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text(strings.hubTabTemplates, maxLines = 1) },
+                modifier = Modifier.testTag("hub_tab_templates")
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text(strings.hubTabLogs, maxLines = 1) },
+                modifier = Modifier.testTag("hub_tab_logs")
             )
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            PrimaryTabRow(
-                selectedTabIndex = selectedTab,
-                modifier = Modifier.widthIn(max = 720.dp)
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text(strings.hubTabTemplates, maxLines = 1) },
-                    modifier = Modifier.testTag("hub_tab_templates")
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text(strings.hubTabLogs, maxLines = 1) },
-                    modifier = Modifier.testTag("hub_tab_logs")
-                )
-            }
 
-            if (selectedTab == 0) {
-                TemplatesAndImportTab(
-                    notificationRules = notificationRules,
-                    onInstallTemplate = { template ->
-                        onInstallTemplate(template)
-                        Toast.makeText(context, strings.templateInstalledToast, Toast.LENGTH_SHORT).show()
-                    },
-                    onOpenPasteDialog = { showPasteJsonDialog = true },
-                    onPickJsonFile = {
-                        openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    },
-                    onOpenAddNotificationRule = { showAddNotifRuleDialog = true },
-                    onToggleNotificationRule = onToggleNotificationRule,
-                    onDeleteNotificationRule = onDeleteNotificationRule
-                )
-            } else {
-                ExecutionLogsTab(
-                    logs = executionLogs,
-                    onClearLogs = onClearLogs,
-                    onFixPermission = onFixPermission
-                )
-            }
+        if (selectedTab == 0) {
+            TemplatesAndImportTab(
+                notificationRules = notificationRules,
+                onUseTemplate = onUseTemplate,
+                onOpenPasteDialog = { showPasteJsonDialog = true },
+                onPickJsonFile = {
+                    openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+                onOpenAddNotificationRule = { showAddNotifRuleDialog = true },
+                onToggleNotificationRule = onToggleNotificationRule,
+                onDeleteNotificationRule = onDeleteNotificationRule
+            )
+        } else {
+            ExecutionLogsTab(
+                logs = executionLogs,
+                onClearLogs = onClearLogs,
+                onFixPermission = onFixPermission
+            )
         }
     }
 
@@ -275,7 +249,7 @@ fun TemplatesAndLogsScreen(
 @Composable
 private fun TemplatesAndImportTab(
     notificationRules: List<NotificationRuleEntity>,
-    onInstallTemplate: (StarterTemplateItem) -> Unit,
+    onUseTemplate: (StarterTemplateItem) -> Unit,
     onOpenPasteDialog: () -> Unit,
     onPickJsonFile: () -> Unit,
     onOpenAddNotificationRule: () -> Unit,
@@ -285,6 +259,10 @@ private fun TemplatesAndImportTab(
     val strings = LocalAppStrings.current
     val templates = remember { StarterTemplatesProvider.getTemplates() }
 
+    val categories = remember(templates) { templates.distinctBy { it.categoryEn } }
+    var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    val visibleTemplates = templates.filter { selectedCategory == null || it.categoryEn == selectedCategory }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -292,6 +270,83 @@ private fun TemplatesAndImportTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "templates_header", contentType = "section_header") {
+            Text(
+                text = if (strings.isArabic) "ابدأ من قالب" else "Start with a template",
+                style = MaterialTheme.typography.headlineMedium
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text(if (strings.isArabic) "الكل" else "All") }
+                    )
+                }
+                items(categories, key = { it.categoryEn }) { category ->
+                    FilterChip(
+                        selected = selectedCategory == category.categoryEn,
+                        onClick = { selectedCategory = category.categoryEn },
+                        label = { Text(if (strings.isArabic) category.categoryAr else category.categoryEn) }
+                    )
+                }
+            }
+        }
+
+        items(visibleTemplates, key = { it.id }, contentType = { "starter_template" }) { tpl ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("template_card_${tpl.id}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isArabic) tpl.titleAr else tpl.titleEn,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                text = if (strings.isArabic) tpl.categoryAr else tpl.categoryEn,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (strings.isArabic) tpl.descriptionAr else tpl.descriptionEn,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { onUseTemplate(tpl) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("install_${tpl.id}")
+                    ) {
+                        Icon(Icons.Default.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (tpl.isNotificationTemplate) {
+                            if (strings.isArabic) "إضافة مسودة" else "Add draft"
+                        } else {
+                            if (strings.isArabic) "تخصيص القالب" else "Customize template"
+                        })
+                    }
+                }
+            }
+        }
+
         // Import Row
         item(key = "import_actions", contentType = "import_actions") {
             Card(
@@ -321,64 +376,6 @@ private fun TemplatesAndImportTab(
                         Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(strings.importFromFileButton)
-                    }
-                }
-            }
-        }
-
-        item(key = "templates_header", contentType = "section_header") {
-            Text(
-                text = strings.templatesGalleryTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        items(templates, key = { it.id }, contentType = { "starter_template" }) { tpl ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("template_card_${tpl.id}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (strings.isArabic) tpl.titleAr else tpl.titleEn,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
-                            Text(
-                                text = if (strings.isArabic) tpl.categoryAr else tpl.categoryEn,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (strings.isArabic) tpl.descriptionAr else tpl.descriptionEn,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = { onInstallTemplate(tpl) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("install_${tpl.id}")
-                    ) {
-                        Icon(Icons.Default.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.installTemplate)
                     }
                 }
             }

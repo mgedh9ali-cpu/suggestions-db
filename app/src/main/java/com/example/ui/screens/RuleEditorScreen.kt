@@ -249,7 +249,7 @@ fun RuleEditorScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (existingRule == null) strings.ruleEditorTitleNew else strings.ruleEditorTitleEdit
+                        if ((existingRule?.id ?: 0L) == 0L) strings.ruleEditorTitleNew else strings.ruleEditorTitleEdit
                     )
                 },
                 navigationIcon = {
@@ -291,7 +291,10 @@ fun RuleEditorScreen(
                         .testTag("rule_name_input")
                 )
 
-                // 1. Trigger Type
+                Text(
+                    if (strings.isArabic) "متى يبدأ؟" else "When it starts",
+                    style = MaterialTheme.typography.titleLarge
+                )
                 TriggerSelectorCard(
                     triggerType = triggerType,
                     scheduledHour = scheduledHour,
@@ -403,6 +406,10 @@ fun RuleEditorScreen(
 
                 }
 
+                Text(
+                    if (strings.isArabic) "ماذا ينفّذ؟" else "What it does",
+                    style = MaterialTheme.typography.titleLarge
+                )
                 OutlinedButton(
                     onClick = { vpnExpanded = !vpnExpanded },
                     modifier = Modifier.fillMaxWidth().testTag("vpn_settings_toggle")

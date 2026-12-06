@@ -65,7 +65,7 @@ class FloatingTriggerOverlayService : Service() {
     private var isMenuExpanded = false
 
     private var currentRuleId: Long = -1L
-    private var currentRuleName: String = "VpnFlow"
+    private var currentRuleName: String = "Madar"
     private var currentQuickReply: String = "أهلاً! سأرد عليك حالاً."
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -77,7 +77,7 @@ class FloatingTriggerOverlayService : Service() {
         }
 
         currentRuleId = intent?.getLongExtra(EXTRA_RULE_ID, -1L) ?: -1L
-        currentRuleName = intent?.getStringExtra(EXTRA_RULE_NAME)?.takeIf { it.isNotBlank() } ?: "VpnFlow"
+        currentRuleName = intent?.getStringExtra(EXTRA_RULE_NAME)?.takeIf { it.isNotBlank() } ?: "Madar"
         currentQuickReply = intent?.getStringExtra(EXTRA_QUICK_REPLY)?.takeIf { it.isNotBlank() }
             ?: "أهلاً! سأرد عليك حالاً."
 
@@ -168,7 +168,7 @@ class FloatingTriggerOverlayService : Service() {
                 cb.setPrimaryClip(ClipData.newPlainText("Quick Reply", currentQuickReply))
                 Toast.makeText(applicationContext, "تم نسخ: $currentQuickReply", Toast.LENGTH_SHORT).show()
             })
-            addView(buildMenuAction("⚙️ فتح VpnFlow") {
+            addView(buildMenuAction("⚙️ فتح مدار") {
                 collapseMenu()
                 val launch = Intent(applicationContext, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
