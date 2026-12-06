@@ -113,10 +113,12 @@ class AiAutomationRepository {
 
     private val ruleCreatorModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = MODEL_HIGH_THINKING,
+            modelName = MODEL_RULE_PARSER,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = ruleSchema
+                maxOutputTokens = 800
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             },
             systemInstruction = content {
                 text(
@@ -313,15 +315,9 @@ class AiAutomationRepository {
         userPrompt: String,
         installedApps: List<InstalledAppInfo>
     ): GeneratedRuleDraft {
-        val availableAppsSummary = installedApps.take(60).joinToString(", ") {
-            "${it.label} (${it.packageName}${if (it.isLikelyVpn) " [VPN]" else ""})"
-        }
-        val prompt = buildString {
-            appendLine("User request: $userPrompt")
-            appendLine("Installed apps on device: $availableAppsSummary")
-        }
-
-        val response = withTimeout(60_000L) {
+        val prompt = "User request: ${userPrompt.take(1_200)}"
+        // Resolve names against the installed package list after generation.
+        val response = withTimeout(18_000L) {
             ruleCreatorModel.generateContent(prompt)
         }
         val jsonText = response.text ?: throw IllegalStateException("Empty AI response")

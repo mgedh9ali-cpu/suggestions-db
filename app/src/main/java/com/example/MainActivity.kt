@@ -26,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -43,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -56,10 +60,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.automation.FloatingTriggerOverlayService
 import com.example.automation.RoutinesTileService
-import com.example.automation.VpnMonitorForegroundService
 import kotlinx.coroutines.launch
 import com.example.data.local.AutomationRule
-import com.example.data.local.TriggerType
 import com.example.data.templates.StarterTemplatesProvider
 import com.example.ui.components.VpnFlowAdaptiveScaffold
 import com.example.ui.components.buildTopLevelDestinations
@@ -137,14 +139,19 @@ class MainActivity : ComponentActivity() {
                 aiCreateShort = if (prefs.isArabic) "إنشاء من نص" else "Create from text"
             )
             val layoutDir = if (prefs.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+            val darkTheme = prefs.darkThemeOverride ?: androidx.compose.foundation.isSystemInDarkTheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
 
             CompositionLocalProvider(
                 LocalAppStrings provides strings,
                 LocalLayoutDirection provides layoutDir
             ) {
-                VpnFlowTheme(
-                    darkTheme = prefs.darkThemeOverride ?: androidx.compose.foundation.isSystemInDarkTheme()
-                ) {
+                VpnFlowTheme(darkTheme = darkTheme) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
@@ -232,22 +239,9 @@ private fun VpnFlowAppShell(
 
     val isTopLevelRoute = currentRoute == VpnFlowRoutes.HOME ||
         currentRoute == VpnFlowRoutes.HUB ||
-        currentRoute == VpnFlowRoutes.AI_STUDIO ||
-        currentRoute == VpnFlowRoutes.DOCTOR
+        currentRoute == VpnFlowRoutes.AI_STUDIO
 
-    val needsDoctorAttention = prefs.masterAutomationEnabled && rules.any {
-        it.isEnabled && (
-            ((it.triggerType == TriggerType.APP_OPEN_CLOSE.key || it.vpnAppPackage.isNotBlank()) &&
-                !deviceHealth.isAccessibilityEnabled) ||
-                (VpnMonitorForegroundService.needsBackgroundMonitor(it) && !deviceHealth.isIgnoringBatteryOptimization)
-        )
-    }
-    val topLevelDestinations = remember(strings, needsDoctorAttention) {
-        buildTopLevelDestinations(
-            strings = strings,
-            needsDoctorAttention = needsDoctorAttention
-        )
-    }
+    val topLevelDestinations = remember(strings) { buildTopLevelDestinations(strings) }
 
     VpnFlowAdaptiveScaffold(
         currentRoute = currentRoute,
@@ -261,9 +255,13 @@ private fun VpnFlowAppShell(
             }
         },
         topBar = {
-            if (currentRoute == VpnFlowRoutes.MAINTENANCE) {
+            if (currentRoute == VpnFlowRoutes.MAINTENANCE || currentRoute == VpnFlowRoutes.DOCTOR) {
                 TopAppBar(
-                    title = { Text(if (strings.isArabic) "فحص وصيانة" else "Device maintenance") },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    title = {
+                        Text(if (currentRoute == VpnFlowRoutes.DOCTOR) strings.doctorTitle
+                            else if (strings.isArabic) "فحص وصيانة" else "Device maintenance")
+                    },
                     navigationIcon = {
                         IconButton(onClick = { navController.popBackStack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
@@ -272,12 +270,12 @@ private fun VpnFlowAppShell(
                 )
             } else if (isTopLevelRoute) {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     title = {
                         Text(
                             text = when (currentRoute) {
                                 VpnFlowRoutes.HUB -> strings.hubTitle
                                 VpnFlowRoutes.AI_STUDIO -> strings.aiStudioTitle
-                                VpnFlowRoutes.DOCTOR -> strings.doctorTitle
                                 else -> strings.appTitle
                             },
                             style = MaterialTheme.typography.titleLarge,
@@ -292,6 +290,13 @@ private fun VpnFlowAppShell(
                                 Icon(Icons.Outlined.Settings, contentDescription = if (strings.isArabic) "المظهر واللغة" else "Appearance and language")
                             }
                             DropdownMenu(expanded = appearanceMenu, onDismissRequest = { appearanceMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (strings.isArabic) "فحص وصيانة" else "Device maintenance") },
+                                    onClick = {
+                                        appearanceMenu = false
+                                        navController.navigate(VpnFlowRoutes.MAINTENANCE) { launchSingleTop = true }
+                                    }
+                                )
                                 listOf(
                                     null to if (strings.isArabic) "مظهر النظام" else "System theme",
                                     false to if (strings.isArabic) "مظهر فاتح" else "Light theme",
@@ -333,7 +338,6 @@ private fun VpnFlowAppShell(
                                 masterEnabled = prefs.masterAutomationEnabled,
                                 lastActionSummary = prefs.lastActionSummary,
                                 engineStatus = engineStatus,
-                                deviceHealth = deviceHealth,
                                 runningRuleId = runningRuleId,
                                 restorableRuleId = restorableRuleId,
                                 voiceState = homeVoiceState,
@@ -356,8 +360,7 @@ private fun VpnFlowAppShell(
                                     showMessage(message)
                                 },
                                 onCreateRule = { navController.navigate(VpnFlowRoutes.ruleEditor()) },
-                                onOpenAiCreator = { navController.navigate(VpnFlowRoutes.AI_STUDIO) },
-                                onOpenDoctor = { navController.navigate(VpnFlowRoutes.DOCTOR) },
+                                onOpenMaintenance = { navController.navigate(VpnFlowRoutes.MAINTENANCE) },
                                 onOpenBatteryDoctor = { navController.navigate(VpnFlowRoutes.BATTERY_DOCTOR) },
                                 onOpenAnalytics = { navController.navigate(VpnFlowRoutes.ANALYTICS) },
                                 onOpenTemplatesAndLogs = { navController.navigate(VpnFlowRoutes.HUB) },

@@ -3,6 +3,11 @@ package com.example.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,7 +20,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -23,13 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.HealthAndSafety
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -49,8 +49,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.VpnFlowRoutes
@@ -64,14 +62,10 @@ data class TopLevelDestination(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
-    val testTag: String,
-    val showAttentionBadge: Boolean = false
+    val testTag: String
 )
 
-fun buildTopLevelDestinations(
-    strings: AppStrings,
-    needsDoctorAttention: Boolean
-): List<TopLevelDestination> = listOf(
+fun buildTopLevelDestinations(strings: AppStrings): List<TopLevelDestination> = listOf(
     TopLevelDestination(
         route = VpnFlowRoutes.HOME,
         label = strings.navDashboard,
@@ -93,14 +87,7 @@ fun buildTopLevelDestinations(
         unselectedIcon = Icons.Outlined.AutoAwesome,
         testTag = "nav_ai"
     ),
-    TopLevelDestination(
-        route = VpnFlowRoutes.DOCTOR,
-        label = strings.navDoctor,
-        selectedIcon = Icons.Filled.HealthAndSafety,
-        unselectedIcon = Icons.Outlined.HealthAndSafety,
-        testTag = "nav_doctor",
-        showAttentionBadge = needsDoctorAttention
-    )
+
 )
 
 @Composable
@@ -115,11 +102,16 @@ fun VpnFlowAdaptiveScaffold(
     snackbarHost: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val colors = MaterialTheme.colorScheme
+    val backdrop = Brush.verticalGradient(
+        listOf(colors.primaryContainer, colors.background, colors.secondaryContainer.copy(alpha = .44f))
+    )
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(colors.background).background(backdrop)) {
         val useRail = maxWidth >= AdaptiveNavRailBreakpoint
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
         Scaffold(
+            containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = topBar,
             floatingActionButton = floatingActionButton,
@@ -177,7 +169,14 @@ fun VpnFlowBottomNavigationBar(
         label = "navigation_contour"
     )
     val stroke = MaterialTheme.colorScheme.primary
-    Column(modifier.testTag("vpnflow_bottom_nav_bar")) {
+    Column(
+        modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = .94f))
+            .testTag("vpnflow_bottom_nav_bar")
+    ) {
         Canvas(Modifier.fillMaxWidth().height(9.dp)) {
             val middle = size.width * position
             val span = (size.width / destinations.size.coerceAtLeast(1)) * .39f
@@ -195,8 +194,8 @@ fun VpnFlowBottomNavigationBar(
             drawPath(path, color = stroke.copy(alpha = .8f), style = Stroke(width = 1.dp.toPx()))
         }
         NavigationBar(
-            windowInsets = WindowInsets.navigationBars,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Transparent
         ) {
             destinations.forEach { dest ->
                 val selected = currentRoute == dest.route
@@ -288,28 +287,5 @@ private fun DestinationIcon(
 ) {
     val iconVector = if (selected) destination.selectedIcon else destination.unselectedIcon
 
-    if (destination.showAttentionBadge) {
-        BadgedBox(
-            badge = {
-                Badge(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .testTag("${destination.testTag}_badge")
-                        .semantics {
-                            contentDescription = destination.label
-                        }
-                )
-            }
-        ) {
-            Icon(
-                imageVector = iconVector,
-                contentDescription = destination.label
-            )
-        }
-    } else {
-        Icon(
-            imageVector = iconVector,
-            contentDescription = destination.label
-        )
-    }
+    Icon(imageVector = iconVector, contentDescription = destination.label)
 }

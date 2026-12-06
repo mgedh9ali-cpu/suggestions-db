@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoMode
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Checklist
@@ -95,7 +94,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.automation.DeviceHealthStatus
 import com.example.automation.EngineStatusSnapshot
 import com.example.automation.VpnDesiredState
 import com.example.data.local.AutomationRule
@@ -120,7 +118,6 @@ fun HomeScreen(
     masterEnabled: Boolean,
     lastActionSummary: String,
     engineStatus: EngineStatusSnapshot,
-    deviceHealth: DeviceHealthStatus,
     runningRuleId: Long?,
     restorableRuleId: Long?,
     voiceState: HomeVoiceUiState,
@@ -133,8 +130,7 @@ fun HomeScreen(
     onTestRule: (AutomationRule, VpnDesiredState) -> Unit,
     onPinShortcut: (AutomationRule) -> Unit,
     onCreateRule: () -> Unit,
-    onOpenAiCreator: () -> Unit,
-    onOpenDoctor: () -> Unit,
+    onOpenMaintenance: () -> Unit,
     onOpenBatteryDoctor: () -> Unit,
     onOpenAnalytics: () -> Unit = {},
     onOpenTemplatesAndLogs: () -> Unit,
@@ -160,16 +156,6 @@ fun HomeScreen(
             .filter { manualOnly == null || (it.triggerType == TriggerType.MANUAL_SHORTCUT.key) == manualOnly }
             .sortedByDescending { it.id == runningRuleId }
     }
-    val needsAppAccess = rules.any {
-        it.isEnabled && (it.triggerType == TriggerType.APP_OPEN_CLOSE.key || it.vpnAppPackage.isNotBlank())
-    } && !deviceHealth.isAccessibilityEnabled
-    val needsBackgroundAccess = rules.any {
-        it.isEnabled && it.triggerType in setOf(
-            TriggerType.WIFI_CONNECTED.key, TriggerType.POWER_CONNECTED.key, TriggerType.SCHEDULED_TIME.key
-        )
-    } && !deviceHealth.isIgnoringBatteryOptimization
-    val needsDoctor = masterEnabled && (needsAppAccess || needsBackgroundAccess)
-
     var shareDialogRule by remember { mutableStateOf<AutomationRule?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -217,22 +203,12 @@ fun HomeScreen(
                 )
             }
 
-            if (needsDoctor) {
-                item(key = "doctor_banner") {
-                    TextButton(onClick = onOpenDoctor, modifier = Modifier.testTag("fix_permissions_button")) {
-                        Icon(Icons.Default.HealthAndSafety, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (needsAppAccess) strings.checkAccessibilityTitle else strings.checkBatteryTitle)
-                    }
-                }
-            }
-
             item(key = "device_tools") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HomeToolButton(
-                        text = if (strings.isArabic) "القوالب" else "Templates",
-                        icon = Icons.Default.History,
-                        onClick = onOpenTemplatesAndLogs,
+                        text = if (strings.isArabic) "فحص وصيانة" else "Maintenance",
+                        icon = Icons.Default.HealthAndSafety,
+                        onClick = onOpenMaintenance,
                         modifier = Modifier.weight(1f)
                     )
                     HomeToolButton(
@@ -267,14 +243,6 @@ fun HomeScreen(
                                 RoutineMenuItem(strings.batteryDoctorButton, Icons.Default.BatterySaver) {
                                     showTools = false
                                     onOpenBatteryDoctor()
-                                }
-                                RoutineMenuItem(strings.analyticsButton, Icons.Default.Analytics) {
-                                    showTools = false
-                                    onOpenAnalytics()
-                                }
-                                RoutineMenuItem(strings.aiCreateShort, Icons.Default.AutoAwesome) {
-                                    showTools = false
-                                    onOpenAiCreator()
                                 }
                                 if (rules.isNotEmpty()) {
                                     RoutineMenuItem(if (isSelectionMode) strings.cancel else strings.bulkSelectButton, Icons.Default.Checklist) {

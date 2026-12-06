@@ -127,9 +127,9 @@ class AiStudioViewModel @Inject constructor(
     }
 
     private fun appCheckMessage(arabic: Boolean) = if (arabic) {
-        "تعذّر التحقق من نسخة التطبيق لدى Firebase. تقدر تنشئ روتين VPN محليًا."
+        "تعذّر التحقق من نسخة مدار لدى Firebase."
     } else {
-        "Firebase could not verify this app build. You can still create a VPN routine on this device."
+        "Firebase could not verify this build of Madar."
     }
 
     private fun cloudError(error: Exception, arabic: Boolean): String {
@@ -181,21 +181,44 @@ class AiStudioViewModel @Inject constructor(
         if (input.isEmpty() || _ruleAiState.value == RuleAiState.Loading) return
         cachedInstalledApps = installedApps
 
+        _ruleAiState.value = RuleAiState.Loading
         viewModelScope.launch {
-            _ruleAiState.value = RuleAiState.Loading
+            if (!isGeminiConfigured || !useGemini) {
+                _ruleAiState.value = localFallback(input, installedApps, isArabic)
+                return@launch
+            }
+
             try {
-                _ruleAiState.value = if (isGeminiConfigured && useGemini) {
-                    RuleAiState.Success(aiRepository.generateRuleFromNaturalLanguage(input, installedApps))
-                } else {
-                    localFallback(input, installedApps, isArabic)
-                }
+                withTimeout(7_000L) { FirebaseAppCheck.getInstance().getAppCheckToken(false).await() }
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
-                _ruleAiState.value = localFallback(input, installedApps, isArabic)
+                fallBackFromGemini(input, installedApps, isArabic, appCheckMessage(isArabic))
+                return@launch
             } catch (e: Exception) {
-                Log.w(TAG, "Cloud rule generation unavailable", e)
-                _ruleAiState.value = localFallback(input, installedApps, isArabic)
+                Log.w(TAG, "Gemini verification unavailable: ${e.javaClass.simpleName}")
+                fallBackFromGemini(input, installedApps, isArabic, appCheckMessage(isArabic))
+                return@launch
             }
+
+            try {
+                _ruleAiState.value = RuleAiState.Success(aiRepository.generateRuleFromNaturalLanguage(input, installedApps))
+                _geminiConnection.value = GeminiConnectionState.Ready
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                val message = if (isArabic) "تأخّر رد Gemini." else "Gemini took too long."
+                fallBackFromGemini(input, installedApps, isArabic, message)
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud rule generation unavailable: ${e.javaClass.simpleName}")
+                fallBackFromGemini(input, installedApps, isArabic, cloudError(e, isArabic))
+            }
+        }
+    }
+
+    private fun fallBackFromGemini(input: String, apps: List<InstalledAppInfo>, arabic: Boolean, message: String) {
+        _geminiConnection.value = GeminiConnectionState.Error(message)
+        _ruleAiState.value = when (val local = localFallback(input, apps, arabic)) {
+            is RuleAiState.Error -> RuleAiState.Error("$message ${local.message}")
+            else -> local
         }
     }
 

@@ -194,6 +194,23 @@ fun AiStudioScreen(
             }
         }
 
+        if (cloudAvailable && !keyboardOpen && currentTab == 0) {
+            Row(
+                Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !useGemini,
+                    onClick = { useGemini = false },
+                    label = { Text(if (strings.isArabic) "محلي" else "On device") }
+                )
+                FilterChip(
+                    selected = useGemini,
+                    onClick = { useGemini = true },
+                    label = { Text("Gemini Flash") }
+                )
+            }
+        }
         val voiceListState = rememberLazyListState()
         val analysisListState = rememberLazyListState()
         LazyColumn(
@@ -228,22 +245,6 @@ fun AiStudioScreen(
                                 ) {
                                     Text(submittedPrompt, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                                 }
-                            }
-                        }
-                    }
-                    if (cloudAvailable && !keyboardOpen) {
-                        item(key = "shortcut_mode") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = !useGemini,
-                                    onClick = { useGemini = false },
-                                    label = { Text(if (strings.isArabic) "محلي" else "On device") }
-                                )
-                                FilterChip(
-                                    selected = useGemini,
-                                    onClick = { useGemini = true },
-                                    label = { Text("Gemini") }
-                                )
                             }
                         }
                     }
@@ -301,7 +302,7 @@ fun AiStudioScreen(
                     }
                 }
             }
-            if (cloudAvailable) {
+            if (cloudAvailable && (useGemini || currentTab != 0)) {
                 item(key = "gemini_connection") {
                     GeminiConnectionAction(
                         state = geminiConnection,
@@ -381,8 +382,8 @@ private fun ShortcutComposer(
     Surface(
         modifier = modifier,
         color = colors.surface,
-        shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        shape = MaterialTheme.shapes.extraLarge,
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = .22f))
     ) {
         Column(Modifier.padding(6.dp)) {
             OutlinedTextField(
@@ -420,7 +421,7 @@ private fun ShortcutComposer(
                     }
                     Text(when {
                         generating -> strings.aiGenerating
-                        useGemini -> if (strings.isArabic) "إرسال إلى Gemini" else "Ask Gemini"
+                        useGemini -> if (strings.isArabic) "إنشاء بـ Gemini" else "Build with Gemini"
                         else -> if (strings.isArabic) "إنشاء محلي" else "Build on device"
                     })
                 }
