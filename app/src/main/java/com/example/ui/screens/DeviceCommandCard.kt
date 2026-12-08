@@ -24,7 +24,7 @@ internal fun parseDeviceCommand(input: String): DeviceCommand? {
     val text = input.lowercase().replace(Regex("[\\u064B-\\u065F\\u0640]"), "")
         .replace(Regex("[أإآ]"), "ا").replace('ى', 'ي').replace('ة', 'ه')
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-    if (Regex("(^| )(لا|مو|not|don t|never)( |$)").containsMatchIn(text)) return null
+    if (Regex("(^| )(لا|مو|مش|ما|not|don t|never)( |$)").containsMatchIn(text)) return null
     fun has(vararg words: String) = words.any { text.contains(it) }
     return when {
         has("كلمه المرور", "كلمه السر", "رمز القفل", "password", "screen lock") -> DeviceCommand.PASSWORD
@@ -59,13 +59,15 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
             DeviceCommand.WIFI -> Settings.ACTION_WIFI_SETTINGS
             DeviceCommand.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
             DeviceCommand.APPS -> Settings.ACTION_APPLICATION_SETTINGS
-            DeviceCommand.NOTIFICATIONS -> "android.settings.NOTIFICATION_SETTINGS"
+            DeviceCommand.NOTIFICATIONS -> Settings.ACTION_APP_NOTIFICATION_SETTINGS
             DeviceCommand.SECURITY -> Settings.ACTION_SECURITY_SETTINGS
             DeviceCommand.STORAGE -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
-            else -> Settings.ACTION_SETTINGS
+            DeviceCommand.BATTERY, DeviceCommand.ACCESSIBILITY -> return
         }
         try {
-            context.startActivity(Intent(action))
+            context.startActivity(Intent(action).apply {
+                if (command == DeviceCommand.NOTIFICATIONS) putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            })
             status = "تم فتح إعدادات الهاتف."
         } catch (_: ActivityNotFoundException) {
             try {
@@ -82,7 +84,7 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("مساعد مدار", style = MaterialTheme.typography.headlineSmall)
-            Text("احكِ أو اكتب ما تريد فتحه على هاتفك.", style = MaterialTheme.typography.bodyMedium)
+            Text("احكِ أو اكتب ما تريد فتحه على هاتفك. لا نغيّر رمز القفل تلقائياً.", style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("مثلاً: بدي غير كلمة المرور") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = {
@@ -100,7 +102,9 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
                 }
                 FilledTonalButton(onClick = { execute(input) }, enabled = input.isNotBlank(), modifier = Modifier.weight(1f)) { Text("تنفيذ") }
             }
-            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+            androidx.compose.animation.AnimatedVisibility(visible = status.isNotBlank()) {
+                Text(status, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
