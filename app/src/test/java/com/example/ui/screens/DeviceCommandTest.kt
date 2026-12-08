@@ -11,6 +11,11 @@ class DeviceCommandTest {
         assertEquals(DeviceCommand.ACCESSIBILITY, parseDeviceCommand("افتح الصلاحيات"))
         assertEquals(DeviceCommand.NOTIFICATIONS, parseDeviceCommand("الإشعارات"))
     }
+    @Test fun ambiguousAndDialectCommands() {
+        assertNull(parseDeviceCommand("افتح الواي فاي والبلوتوث"))
+        assertEquals(DeviceCommand.PASSWORD, parseDeviceCommand("بدي غير الباسورد"))
+        assertEquals(DeviceCommand.WIFI, parseDeviceCommand("افتح الشبكه اللاسلكيه"))
+    }
     @Test fun englishAndUnknown() {
         assertEquals(DeviceCommand.PASSWORD, parseDeviceCommand("change password"))
         assertEquals(DeviceCommand.BLUETOOTH, parseDeviceCommand("Bluetooth"))
