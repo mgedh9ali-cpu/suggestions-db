@@ -9,6 +9,19 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
@@ -45,6 +58,10 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
+    var listening by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(), label = "voicePress")
     fun execute(raw: String) {
         input = raw
         val command = parseDeviceCommand(raw)
@@ -77,34 +94,61 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
         } catch (_: SecurityException) { status = "لا يسمح النظام بفتح هذه الإعدادات." }
     }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        listening = false
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) execute(spoken)
         else status = "لم يتم التقاط أمر. يمكنك كتابته."
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), modifier = Modifier.fillMaxWidth()) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("مساعد مدار", style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                CommandOrbit(listening || pressed)
+                Column(Modifier.weight(1f)) {
+                    Text("مساعد مدار", style = MaterialTheme.typography.headlineSmall)
+                    Text(if (listening) "بانتظار صوتك" else "جاهز للأوامر", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
             Text("احكِ أو اكتب ما تريد فتحه على هاتفك. لا نغيّر رمز القفل تلقائياً.", style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("مثلاً: بدي غير كلمة المرور") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = {
                     try {
+                        listening = true
                         speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
                             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                         })
-                    } catch (_: Exception) { status = "التعرف الصوتي غير متاح. استخدم الكتابة." }
-                }, modifier = Modifier.weight(1f)) {
+                    } catch (_: Exception) { listening = false; status = "التعرف الصوتي غير متاح. استخدم الكتابة." }
+                }, enabled = !listening, interactionSource = interaction, modifier = Modifier.weight(1f).scale(pressScale)) {
                     Icon(Icons.Default.Mic, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("تحدث")
                 }
                 FilledTonalButton(onClick = { execute(input) }, enabled = input.isNotBlank(), modifier = Modifier.weight(1f)) { Text("تنفيذ") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { execute("كلمة المرور") }, modifier = Modifier.weight(1f)) { Text("رمز القفل") }
+                FilledTonalButton(onClick = { execute("واي فاي") }, modifier = Modifier.weight(1f)) { Text("Wi-Fi") }
+            }
             androidx.compose.animation.AnimatedVisibility(visible = status.isNotBlank()) {
-                Text(status, style = MaterialTheme.typography.bodySmall)
+                Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+}
+
+@Composable
+private fun CommandOrbit(active: Boolean) {
+    val progress by animateFloatAsState(if (active) 1f else 0f, spring(), label = "orbit")
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.tertiary
+    Canvas(Modifier.size(64.dp)) {
+        val radius = size.minDimension * 0.48f
+        drawCircle(Brush.radialGradient(listOf(primary.copy(alpha = 0.26f), primary.copy(alpha = 0.04f))), radius)
+        drawCircle(primary.copy(alpha = 0.45f), radius * (0.72f + progress * 0.15f), style = Stroke(1.5.dp.toPx()))
+        drawCircle(secondary.copy(alpha = 0.65f), radius * 0.52f, style = Stroke(1.dp.toPx()))
+        drawCircle(primary, radius * (0.19f + progress * 0.09f))
+        drawCircle(secondary, 3.dp.toPx(), Offset(center.x + radius * 0.65f, center.y - radius * 0.31f))
     }
 }
