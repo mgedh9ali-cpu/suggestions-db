@@ -406,7 +406,8 @@ class AiAutomationRepository {
             "DISABLE" -> VoiceRuleAction.DISABLE
             "CONNECT" -> VoiceRuleAction.CONNECT
             "DISCONNECT" -> VoiceRuleAction.DISCONNECT
-            else -> VoiceRuleAction.TOGGLE
+            "TOGGLE" -> VoiceRuleAction.TOGGLE
+            else -> if (intentType == VoiceCommandIntentType.TRIGGER_RULE) throw IllegalStateException("Missing or invalid rule action") else VoiceRuleAction.TOGGLE
         }
         val assistantMessage = json.optString("assistantMessage").trim()
         val autoRestore = json.optBoolean("autoRestoreState", true)
@@ -479,15 +480,13 @@ class AiAutomationRepository {
         val cleaned = hint.trim().lowercase()
         if (cleaned.isEmpty() || rules.isEmpty()) return null
 
-        return rules.firstOrNull { it.ruleName.trim().equals(cleaned, ignoreCase = true) }
-            ?: rules.firstOrNull {
-                val name = it.ruleName.trim().lowercase()
-                name.contains(cleaned) || cleaned.contains(name)
-            }
-            ?: rules.firstOrNull { rule ->
-                val tokens = cleaned.split(Regex("\\s+")).filter { it.length >= 2 }
-                tokens.any { token -> rule.ruleName.lowercase().contains(token) }
-            }
+        val exact = rules.filter { it.ruleName.trim().equals(cleaned, ignoreCase = true) }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
+        // Never execute an arbitrary rule from an ambiguous or generic token.
+        return rules.filter {
+            val name = it.ruleName.trim().lowercase()
+            name.isNotBlank() && (name.contains(cleaned) || cleaned.contains(name))
+        }.singleOrNull()
     }
 
     suspend fun transcribeMicrophoneAudio(wavBytes: ByteArray, isArabicPreferred: Boolean): String {
