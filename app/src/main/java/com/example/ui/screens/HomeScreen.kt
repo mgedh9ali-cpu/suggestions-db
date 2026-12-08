@@ -206,8 +206,12 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            item(key = "device_assistant", contentType = "device_assistant") {
+                DeviceCommandCard(onBattery = onOpenBatteryDoctor, onPermissions = onOpenDoctor)
+            }
+
             // 1. Hero Master Engine Card
             item(key = "master_card", contentType = "master_card") {
                 MasterStatusCard(
