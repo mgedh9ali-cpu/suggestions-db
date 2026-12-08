@@ -1,6 +1,7 @@
 package com.example.automation
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -32,14 +33,30 @@ class CommandReceiverActivity : Activity() {
             ?: ""
         val action = (data?.getQueryParameter("action")
             ?: intent?.getStringExtra("action")
-            ?: "toggle").lowercase()
+            ?: "").lowercase()
+
+        if (ruleName.isBlank() || action !in setOf("enable", "disable", "toggle", "connect", "run", "disconnect")) {
+            finish()
+            return
+        }
+        // Every external invocation requires a visible user confirmation.
+        AlertDialog.Builder(this)
+            .setTitle("تأكيد تشغيل الاختصار / Confirm shortcut")
+            .setMessage("${ruleName.take(100)} — $action")
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> execute(ruleName, action) }
+            .show()
+    }
+
+    private fun execute(ruleName: String, action: String) {
 
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val repo = AutomationRuleRepository(db.automationRuleDao())
             val prefs = UserPreferencesRepository(applicationContext)
 
-            val message: String = if (ruleName.equals("all", ignoreCase = true) || ruleName.isBlank()) {
+            val message: String = if (ruleName.equals("all", ignoreCase = true)) {
                 val all = repo.getAllRulesSync()
                 when (action) {
                     "enable" -> {
@@ -59,9 +76,7 @@ class CommandReceiverActivity : Activity() {
                 }
             } else {
                 val matched = repo.getRuleByNameIgnoreCase(ruleName.trim())
-                    ?: repo.getAllRulesSync().firstOrNull {
-                        it.ruleName.contains(ruleName.trim(), ignoreCase = true)
-                    }
+
 
                 if (matched == null) {
                     "Rule '$ruleName' not found"

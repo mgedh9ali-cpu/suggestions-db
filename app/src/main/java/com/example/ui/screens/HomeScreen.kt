@@ -10,6 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -206,8 +212,12 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
+            item(key = "device_assistant", contentType = "device_assistant") {
+                DeviceCommandCard(onBattery = onOpenBatteryDoctor, onPermissions = onOpenDoctor)
+            }
+
             // 1. Hero Master Engine Card
             item(key = "master_card", contentType = "master_card") {
                 MasterStatusCard(
@@ -307,6 +317,14 @@ fun HomeScreen(
                             Text(strings.templatesAndLogsButton, maxLines = 1)
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DashboardTile(strings.batteryDoctorButton, "${batteryTelemetry.reliabilityScore}%", Icons.Default.BatterySaver, onOpenBatteryDoctor, Modifier.weight(1f).testTag("open_battery_doctor_button"))
+                        DashboardTile(strings.analyticsButton, "${analyticsSummary.successRatePercent}%", Icons.Default.Analytics, onOpenAnalytics, Modifier.weight(1f).testTag("open_analytics_button"))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DashboardTile(strings.aiCreateShort, null, Icons.Default.AutoAwesome, onOpenAiCreator, Modifier.weight(1f).testTag("quick_ai_rule_button"))
+                        DashboardTile(strings.newRuleButton, null, Icons.Default.Add, onCreateRule, Modifier.weight(1f).testTag("add_rule_header_button"), emphasized = true)
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -316,54 +334,6 @@ fun HomeScreen(
                             onStartRecording = onStartVoiceCommand,
                             onStopAndExecute = onStopVoiceCommand
                         )
-                        OutlinedButton(
-                            onClick = onOpenBatteryDoctor,
-                            modifier = Modifier.testTag("open_battery_doctor_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.BatterySaver,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${strings.batteryDoctorButton} (${batteryTelemetry.reliabilityScore}%)")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenAiCreator,
-                            modifier = Modifier.testTag("quick_ai_rule_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.aiCreateShort)
-                        }
-                        Button(
-                            onClick = onCreateRule,
-                            modifier = Modifier.testTag("add_rule_header_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.newRuleButton)
-                        }
-                        OutlinedButton(
-                            onClick = onOpenAnalytics,
-                            modifier = Modifier.testTag("open_analytics_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Analytics,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("${strings.analyticsButton} (${analyticsSummary.successRatePercent}%)")
-                        }
                         OutlinedButton(
                             onClick = {
                                 haptics.heavy()
@@ -1496,4 +1466,38 @@ private fun ShareWorkflowDialog(
             }
         }
     )
+}
+
+@Composable
+private fun DashboardTile(
+    label: String,
+    value: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(), label = "tilePress")
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = modifier.scale(scale),
+        shape = RoundedCornerShape(22.dp),
+        color = if (emphasized) colors.primaryContainer else colors.surfaceContainer,
+        contentColor = if (emphasized) colors.onPrimaryContainer else colors.onSurface
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.primary.copy(alpha = 0.10f)) {
+                    Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.padding(9.dp).size(22.dp))
+                }
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            if (value != null) Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

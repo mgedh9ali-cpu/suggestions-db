@@ -170,10 +170,17 @@ class DashboardViewModel @Inject constructor(
     fun refreshInstalledApps() {
         viewModelScope.launch {
             _isLoadingApps.value = true
-            _installedApps.value = withContext(Dispatchers.IO) {
-                appsProvider.loadLaunchableApps()
+            try {
+                _installedApps.value = withContext(Dispatchers.IO) {
+                    appsProvider.loadLaunchableApps()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to load installed apps", e)
+            } finally {
+                _isLoadingApps.value = false
             }
-            _isLoadingApps.value = false
         }
     }
 
@@ -411,11 +418,18 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun startHomeVoiceCommand() {
-        val started = audioRecorder.startRecording()
+        if (_homeVoiceState.value is HomeVoiceUiState.Recording ||
+            _homeVoiceState.value is HomeVoiceUiState.Processing) return
+        val started = try {
+            audioRecorder.startRecording()
+        } catch (e: Exception) {
+            Log.w(TAG, "Microphone unavailable", e)
+            false
+        }
         _homeVoiceState.value = if (started) {
             HomeVoiceUiState.Recording
         } else {
-            HomeVoiceUiState.Error("Unable to initialize microphone recorder.")
+            HomeVoiceUiState.Error(if (preferences.value.isArabic) "تعذر تشغيل الميكروفون. تحقق من الإذن." else "Microphone unavailable. Check permission.")
         }
     }
 
@@ -456,7 +470,9 @@ class DashboardViewModel @Inject constructor(
                 )
 
                 val currentRules = ruleRepository.getAllRulesSync()
-                val apps = _installedApps.value.ifEmpty { appsProvider.loadLaunchableApps() }
+                val apps = _installedApps.value.ifEmpty {
+                    withContext(Dispatchers.IO) { appsProvider.loadLaunchableApps() }
+                }
                 val interpretation = aiRepository.interpretVoiceCommand(
                     transcript = transcript,
                     existingRules = currentRules,
