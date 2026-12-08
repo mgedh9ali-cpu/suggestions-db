@@ -64,6 +64,11 @@ object VpnFlowRoutes {
     const val BATTERY_DOCTOR = "battery_doctor"
     const val ANALYTICS = "analytics"
     const val HUB = "hub"
+    const val ROUTINES = "routines"
+    const val CARE = "care"
+    const val ROUTINE_EDITOR = "routine_editor?routineId={routineId}"
+    fun routineEditor(routineId: String? = null) =
+        if (routineId == null) "routine_editor" else "routine_editor?routineId=$routineId"
     const val RULE_EDITOR = "rule_editor?ruleId={ruleId}"
     fun ruleEditor(ruleId: Long = -1L) = "rule_editor?ruleId=$ruleId"
 }
@@ -147,16 +152,20 @@ private fun VpnFlowAppShell(
         }
     }
 
+    val careText = remember(strings.isArabic) { com.example.ui.i18n.CareText(strings.isArabic) }
     val isTopLevelRoute = currentRoute == VpnFlowRoutes.HOME ||
+        currentRoute == VpnFlowRoutes.ROUTINES ||
+        currentRoute == VpnFlowRoutes.CARE ||
         currentRoute == VpnFlowRoutes.AI_STUDIO ||
         currentRoute == VpnFlowRoutes.DOCTOR
 
     val needsDoctorAttention = !deviceHealth.isAccessibilityEnabled ||
         !deviceHealth.isIgnoringBatteryOptimization
-    val topLevelDestinations = remember(strings, needsDoctorAttention) {
+    val topLevelDestinations = remember(strings, needsDoctorAttention, careText) {
         buildTopLevelDestinations(
             strings = strings,
-            needsDoctorAttention = needsDoctorAttention
+            needsDoctorAttention = needsDoctorAttention,
+            care = careText
         )
     }
 
@@ -179,6 +188,8 @@ private fun VpnFlowAppShell(
                             text = when (currentRoute) {
                                 VpnFlowRoutes.AI_STUDIO -> strings.aiStudioTitle
                                 VpnFlowRoutes.DOCTOR -> strings.doctorTitle
+                                VpnFlowRoutes.ROUTINES -> careText.routinesTitle
+                                VpnFlowRoutes.CARE -> careText.careTitle
                                 else -> strings.appTitle
                             },
                             fontWeight = FontWeight.Bold
@@ -337,6 +348,34 @@ private fun VpnFlowAppShell(
                                     dashboardVm.activatePanicMode(clearSensitiveLogs = false, isArabic = prefs.isArabic)
                                     Toast.makeText(context, strings.panicModeActivatedToast, Toast.LENGTH_SHORT).show()
                                 },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(VpnFlowRoutes.ROUTINES) {
+                            com.example.ui.screens.RoutinesScreen(
+                                onOpenEditor = { id -> navController.navigate(VpnFlowRoutes.routineEditor(id)) }
+                            )
+                        }
+
+                        composable(VpnFlowRoutes.CARE) {
+                            com.example.ui.screens.CareScreen(
+                                onOpenBatteryDoctor = { navController.navigate(VpnFlowRoutes.BATTERY_DOCTOR) }
+                            )
+                        }
+
+                        composable(
+                            route = VpnFlowRoutes.ROUTINE_EDITOR,
+                            arguments = listOf(
+                                navArgument("routineId") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                }
+                            )
+                        ) { entry ->
+                            com.example.ui.screens.RoutineEditorScreen(
+                                routineId = entry.arguments?.getString("routineId"),
                                 onBack = { navController.popBackStack() }
                             )
                         }

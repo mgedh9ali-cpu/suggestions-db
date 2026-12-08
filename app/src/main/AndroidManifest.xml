@@ -19,6 +19,29 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Device Care: usage access (battery and cache reports), file cleanup, background-process stop -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <!-- Routines: time triggers, Wi-Fi name, Bluetooth device name, vibration, restart after reboot -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -37,7 +60,7 @@
 
     <application
         android:name=".VpnFlowApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -84,12 +107,32 @@
                 <data
                     android:host="rule"
                     android:scheme="vpnflow" />
-                <data
-                    android:host="vpnflow.app"
-                    android:pathPrefix="/rule"
-                    android:scheme="https" />
             </intent-filter>
         </activity>
+
+        <!-- Routines: alarm for time triggers, restart after reboot, pinned-shortcut runner -->
+        <receiver
+            android:name=".routines.RoutineAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".routines.RoutineBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Not exported: only this app's own launcher shortcuts can start a routine this way -->
+        <activity
+            android:name=".routines.RoutineRunActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Accessibility Engine monitoring foreground app switches -->
         <service

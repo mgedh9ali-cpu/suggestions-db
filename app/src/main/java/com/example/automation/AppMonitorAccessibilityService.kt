@@ -97,6 +97,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         }
         lastObservedPackage = rawPkg
         AutomationRuntimeState.updateForegroundPackage(rawPkg)
+        com.example.routines.RoutineEngine.onForegroundPackage(applicationContext, rawPkg)
 
         serviceScope.launch {
             handleForegroundPackageChange(rawPkg)

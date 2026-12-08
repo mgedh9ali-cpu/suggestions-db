@@ -15,24 +15,6 @@
     <shortcut
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
-        android:shortcutId="toggle_vpn_automation"
-        android:shortcutLongLabel="@string/shortcut_toggle_long"
-        android:shortcutShortLabel="@string/shortcut_toggle_short">
-        <intent
-            android:action="android.intent.action.VIEW"
-            android:data="vpnflow://rule?rule_name=all&amp;action=toggle"
-            android:targetClass="com.example.automation.CommandReceiverActivity"
-            android:targetPackage="com.aistudio.vpnflow.qmkxzt" />
-        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
-            <parameter-binding
-                android:key="feature"
-                android:value="@string/shortcut_toggle_short" />
-        </capability-binding>
-    </shortcut>
-
-    <shortcut
-        android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
         android:shortcutId="open_ai_creator"
         android:shortcutLongLabel="@string/shortcut_ai_long"
         android:shortcutShortLabel="@string/shortcut_ai_short">

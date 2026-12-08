@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Badge
@@ -43,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.VpnFlowRoutes
 import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.CareText
 import com.example.ui.util.rememberVpnHaptics
 
 val AdaptiveNavRailBreakpoint = 680.dp
@@ -59,6 +64,12 @@ data class TopLevelDestination(
 fun buildTopLevelDestinations(
     strings: AppStrings,
     needsDoctorAttention: Boolean
+): List<TopLevelDestination> = buildTopLevelDestinations(strings, needsDoctorAttention, CareText(strings.isArabic))
+
+fun buildTopLevelDestinations(
+    strings: AppStrings,
+    needsDoctorAttention: Boolean,
+    care: CareText
 ): List<TopLevelDestination> = listOf(
     TopLevelDestination(
         route = VpnFlowRoutes.HOME,
@@ -66,6 +77,20 @@ fun buildTopLevelDestinations(
         selectedIcon = Icons.Filled.Shield,
         unselectedIcon = Icons.Outlined.Shield,
         testTag = "nav_home"
+    ),
+    TopLevelDestination(
+        route = VpnFlowRoutes.ROUTINES,
+        label = care.navRoutines,
+        selectedIcon = Icons.Filled.Bolt,
+        unselectedIcon = Icons.Outlined.Bolt,
+        testTag = "nav_routines"
+    ),
+    TopLevelDestination(
+        route = VpnFlowRoutes.CARE,
+        label = care.navCare,
+        selectedIcon = Icons.Filled.CleaningServices,
+        unselectedIcon = Icons.Outlined.CleaningServices,
+        testTag = "nav_care"
     ),
     TopLevelDestination(
         route = VpnFlowRoutes.AI_STUDIO,

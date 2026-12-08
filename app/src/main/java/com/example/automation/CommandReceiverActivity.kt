@@ -13,44 +13,88 @@ import com.example.data.repository.ExecutionLogRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
- * Handles Gemini App Actions and Deep Links:
- * vpnflow://rule?rule_name=<name>&action=enable|disable|toggle|connect|disconnect
+ * Handles Gemini App Actions and deep links:
+ * vpnflow://rule?rule_name=<n>&action=enable|disable|toggle|connect|disconnect[&token=<secret>]
+ *
+ * Low-impact commands that carry the per-install token run right away. All other commands ask the user to
+ * confirm first, and the dialog displays the reported source, so a malicious link cannot
+ * silently change automation state.
  */
 class CommandReceiverActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var dialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val data = intent?.data
-        val ruleName = data?.getQueryParameter("rule_name")
+        val ruleName = (data?.getQueryParameter("rule_name")
             ?: intent?.getStringExtra("rule_name")
-            ?: ""
+            ?: "").take(MAX_FIELD_LENGTH)
         val action = (data?.getQueryParameter("action")
             ?: intent?.getStringExtra("action")
-            ?: "").lowercase()
-
-        if (ruleName.isBlank() || action !in setOf("enable", "disable", "toggle", "connect", "run", "disconnect")) {
+            ?: "").lowercase(Locale.ROOT)
+        val token = data?.getQueryParameter("token") ?: intent?.getStringExtra("token")
+        val openUi = intent?.getBooleanExtra("open_ui", false) == true
+        if (ruleName.isBlank() || action !in setOf("enable", "disable", "toggle", "connect", "run", "disconnect") ||
+            (ruleName.equals("all", ignoreCase = true) && action !in setOf("enable", "disable", "toggle"))) {
             finish()
             return
         }
-        // Every external invocation requires a visible user confirmation.
-        AlertDialog.Builder(this)
-            .setTitle("تأكيد تشغيل الاختصار / Confirm shortcut")
-            .setMessage("${ruleName.take(100)} — $action")
-            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-            .setPositiveButton(android.R.string.ok) { _, _ -> execute(ruleName, action) }
-            .show()
+
+
+        if (!ExternalCommandGuard.isHighImpact(ruleName, action) && ExternalCommandGuard.isTokenValid(this, token)) {
+            runCommand(ruleName, action, openUi)
+        } else {
+            askBeforeRunning(ruleName, action, openUi)
+        }
     }
 
-    private fun execute(ruleName: String, action: String) {
+    private fun askBeforeRunning(ruleName: String, action: String, openUi: Boolean) {
+        val arabic = Locale.getDefault().language == "ar"
+        val caller = referrer?.host?.takeIf { it.isNotBlank() }
+            ?: if (arabic) "مصدر غير معروف" else "an unknown source"
+        val target = when {
+            ruleName.isBlank() || ruleName.equals("all", ignoreCase = true) ->
+                if (arabic) "كل القواعد" else "all rules"
+            else -> "\"$ruleName\""
+        }
+        val highImpact = ExternalCommandGuard.isHighImpact(ruleName, action)
 
+        val title = if (arabic) "طلب تشغيل من تطبيق آخر" else "Another app wants to run a command"
+        val message = if (arabic) {
+            "المصدر: $caller\nالأمر: $action\nالهدف: $target" +
+                if (highImpact) "\n\nهذا الأمر يؤثر على أكثر من قاعدة أو ينفذ إجراءً على الجهاز." else ""
+        } else {
+            "From: $caller\nCommand: $action\nTarget: $target" +
+                if (highImpact) "\n\nThis command affects several rules or acts on the device." else ""
+        }
+
+        val built = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setCancelable(true)
+            .setPositiveButton(if (arabic) "السماح مرة واحدة" else "Allow once") { _, _ ->
+                runCommand(ruleName, action, openUi)
+            }
+            .setNegativeButton(if (arabic) "رفض" else "Deny") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .create()
+        dialog = built
+        built.show()
+        // Ignore taps while another window is drawn over the dialog (tapjacking protection).
+        built.window?.decorView?.filterTouchesWhenObscured = true
+        built.getButton(AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true
+    }
+
+    private fun runCommand(ruleName: String, action: String, openUi: Boolean) {
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val repo = AutomationRuleRepository(db.automationRuleDao())
@@ -142,11 +186,22 @@ class CommandReceiverActivity : Activity() {
 
             withContext(Dispatchers.Main) {
                 Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
-                if (intent?.getBooleanExtra("open_ui", false) == true) {
+                if (openUi) {
                     startActivity(Intent(this@CommandReceiverActivity, MainActivity::class.java))
                 }
                 finish()
             }
         }
+    }
+
+    override fun onDestroy() {
+        dialog?.dismiss()
+        dialog = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val MAX_FIELD_LENGTH = 120
     }
 }

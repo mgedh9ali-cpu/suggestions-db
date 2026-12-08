@@ -514,8 +514,10 @@ fun HomeScreen(
                         onShareWorkflow = { shareDialogRule = rule },
                         onCopyDeepLink = {
                             haptics.tick()
-                            val deepLink =
-                                "vpnflow://rule?rule_name=${Uri.encode(rule.ruleName)}&action=toggle"
+                            // The link carries this phone's secret token so it runs without a prompt.
+                            // Treat it like a password: do not post it publicly.
+                            val deepLink = com.example.automation.ExternalCommandGuard
+                                .buildTrustedLink(context, rule.ruleName, "toggle")
                             val clipboard =
                                 context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("VpnFlow Rule", deepLink))
@@ -1313,7 +1315,7 @@ private fun ShareWorkflowDialog(
         key3 = backupPassword
     ) {
         value = withContext(Dispatchers.Default) {
-            if (encryptWithPassword && backupPassword.length >= 4) {
+            if (encryptWithPassword && backupPassword.length >= com.example.data.share.RuleBackupCrypto.MIN_PASSWORD_LENGTH) {
                 WorkflowShareManager.exportEncryptedRuleJson(rule, backupPassword)
                     .getOrElse { WorkflowShareManager.exportRuleToJson(rule) }
             } else {
@@ -1328,7 +1330,7 @@ private fun ShareWorkflowDialog(
             WorkflowShareManager.generateQrCodeBitmap(compactJson, 480)
         }
     }
-    val canExport = !encryptWithPassword || backupPassword.length >= 4
+    val canExport = !encryptWithPassword || backupPassword.length >= com.example.data.share.RuleBackupCrypto.MIN_PASSWORD_LENGTH
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")

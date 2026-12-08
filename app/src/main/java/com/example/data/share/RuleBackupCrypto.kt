@@ -21,7 +21,12 @@ object RuleBackupCrypto {
     const val ENCRYPTED_SCHEMA = "vpnflow_encrypted_v1"
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val ITERATIONS = 100_000
+    // OWASP guidance for PBKDF2-HMAC-SHA256 is at least 600,000 rounds. Older exports used
+    // 100,000 and are still readable because the count is stored inside each export.
+    private const val ITERATIONS = 600_000
+    private const val MIN_ITERATIONS = 10_000
+    private const val MAX_ITERATIONS = 1_000_000
+    const val MIN_PASSWORD_LENGTH = 8
     private const val KEY_LENGTH_BITS = 256
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -39,7 +44,9 @@ object RuleBackupCrypto {
     }
 
     fun encrypt(plainText: String, password: String): Result<String> = runCatching {
-        require(password.length >= 4) { "Password must be at least 4 characters." }
+        require(password.length >= MIN_PASSWORD_LENGTH) {
+            "Password must be at least $MIN_PASSWORD_LENGTH characters."
+        }
         val rng = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { rng.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { rng.nextBytes(it) }
@@ -71,7 +78,7 @@ object RuleBackupCrypto {
         val iv = decodeBase64(envelope["iv"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val cipherBytes = decodeBase64(envelope["cipherText"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val iterations = (envelope["iterations"]?.jsonPrimitive?.intOrNull ?: ITERATIONS)
-            .coerceIn(10_000, 500_000)
+            .coerceIn(MIN_ITERATIONS, MAX_ITERATIONS)
 
         val key = deriveKey(password, salt, iterations)
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)

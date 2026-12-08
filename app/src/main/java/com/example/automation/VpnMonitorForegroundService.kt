@@ -47,6 +47,7 @@ class VpnMonitorForegroundService : Service() {
     private lateinit var preferencesRepository: UserPreferencesRepository
     private lateinit var ruleRepository: AutomationRuleRepository
     private lateinit var triggerMonitorHelper: TriggerMonitorHelper
+    private var routineTriggerHub: com.example.routines.RoutineTriggerHub? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -58,6 +59,10 @@ class VpnMonitorForegroundService : Service() {
         AutomationRuntimeState.setForegroundServiceRunning(true)
         triggerMonitorHelper = TriggerMonitorHelper(applicationContext, serviceScope)
         triggerMonitorHelper.start()
+        // Routines must never be able to take the whole service down with them.
+        routineTriggerHub = runCatching {
+            com.example.routines.RoutineTriggerHub(applicationContext).also { it.start() }
+        }.getOrNull()
 
         serviceScope.launch {
             combine(
@@ -92,6 +97,8 @@ class VpnMonitorForegroundService : Service() {
         if (::triggerMonitorHelper.isInitialized) {
             triggerMonitorHelper.stop()
         }
+        routineTriggerHub?.stop()
+        routineTriggerHub = null
         AutomationRuntimeState.setForegroundServiceRunning(false)
         serviceScope.cancel()
     }
