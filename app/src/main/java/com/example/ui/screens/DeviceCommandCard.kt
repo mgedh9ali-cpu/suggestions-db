@@ -39,18 +39,18 @@ internal fun parseDeviceCommand(input: String): DeviceCommand? {
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
     if (Regex("(^| )(لا|مو|مش|ما|not|don t|never)( |$)").containsMatchIn(text)) return null
     fun has(vararg words: String) = words.any { text.contains(it) }
-    return when {
-        has("كلمه المرور", "كلمه السر", "رمز القفل", "password", "screen lock") -> DeviceCommand.PASSWORD
-        has("واي فاي", "وايفاي", "wifi", "wi fi") -> DeviceCommand.WIFI
-        has("بلوتوث", "bluetooth") -> DeviceCommand.BLUETOOTH
-        has("بطاري", "battery") -> DeviceCommand.BATTERY
-        has("اشعار", "notification") -> DeviceCommand.NOTIFICATIONS
-        has("صلاحيات", "امكانيه الوصول", "accessibility", "permissions") -> DeviceCommand.ACCESSIBILITY
-        has("تخزين", "مساحه", "storage") -> DeviceCommand.STORAGE
-        has("امان", "حمايه", "security") -> DeviceCommand.SECURITY
-        has("تطبيقات", "apps", "applications") -> DeviceCommand.APPS
-        else -> null
+    val matches = buildList {
+        if (has("كلمه المرور", "كلمه السر", "رمز القفل", "باسورد", "قفل الشاشه", "password", "screen lock")) add(DeviceCommand.PASSWORD)
+        if (has("واي فاي", "وايفاي", "wifi", "wi fi", "شبكه لاسلكيه")) add(DeviceCommand.WIFI)
+        if (has("بلوتوث", "bluetooth")) add(DeviceCommand.BLUETOOTH)
+        if (has("بطاري", "battery")) add(DeviceCommand.BATTERY)
+        if (has("اشعار", "notification")) add(DeviceCommand.NOTIFICATIONS)
+        if (has("صلاحيات", "امكانيه الوصول", "accessibility", "permissions")) add(DeviceCommand.ACCESSIBILITY)
+        if (has("تخزين", "مساحه", "storage")) add(DeviceCommand.STORAGE)
+        if (has("امان", "حمايه", "security")) add(DeviceCommand.SECURITY)
+        if (has("تطبيقات", "apps", "applications")) add(DeviceCommand.APPS)
     }
+    return matches.singleOrNull()
 }
 
 @Composable
@@ -64,6 +64,7 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
     val pressScale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(), label = "voicePress")
     fun execute(raw: String) {
         input = raw
+        status = ""
         val command = parseDeviceCommand(raw)
         if (command == null) {
             status = "لم أفهم الأمر. جرّب: افتح الواي فاي أو غيّر كلمة المرور."
@@ -109,7 +110,7 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
                 }
             }
             Text("احكِ أو اكتب ما تريد فتحه على هاتفك. لا نغيّر رمز القفل تلقائياً.", style = MaterialTheme.typography.bodyMedium)
-            OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("مثلاً: بدي غير كلمة المرور") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = input, onValueChange = { input = it; status = "" }, label = { Text("مثلاً: بدي غير كلمة المرور") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = {
                     try {
