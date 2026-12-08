@@ -630,12 +630,12 @@ class AiAutomationRepository {
         )
         val resolvedHint = aliasMap[normalized] ?: normalized
 
-        return candidates.firstOrNull {
-            it.packageName.equals(resolvedHint, ignoreCase = true) ||
-                it.label.equals(resolvedHint, ignoreCase = true)
-        } ?: candidates.firstOrNull {
+        candidates.firstOrNull { it.packageName.equals(hint.trim(), ignoreCase = true) }?.let { return it }
+        val exact = candidates.filter { it.label.equals(resolvedHint, ignoreCase = true) }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
+        return candidates.filter {
             it.label.lowercase().contains(resolvedHint) ||
                 it.packageName.lowercase().contains(resolvedHint)
-        }
+        }.singleOrNull()
     }
 }
