@@ -41,7 +41,7 @@ internal fun parseDeviceCommand(input: String): DeviceCommand? {
     fun has(vararg words: String) = words.any { text.contains(it) }
     val matches = buildList {
         if (has("كلمه المرور", "كلمه السر", "رمز القفل", "باسورد", "قفل الشاشه", "password", "screen lock")) add(DeviceCommand.PASSWORD)
-        if (has("واي فاي", "وايفاي", "wifi", "wi fi", "شبكه لاسلكيه")) add(DeviceCommand.WIFI)
+        if (has("واي فاي", "وايفاي", "wifi", "wi fi", "شبكه لاسلكيه", "الشبكه اللاسلكيه")) add(DeviceCommand.WIFI)
         if (has("بلوتوث", "bluetooth")) add(DeviceCommand.BLUETOOTH)
         if (has("بطاري", "battery")) add(DeviceCommand.BATTERY)
         if (has("اشعار", "notification")) add(DeviceCommand.NOTIFICATIONS)
