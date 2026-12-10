@@ -18,6 +18,7 @@ class ExecutionLogRepository(private val dao: ExecutionLogDao) {
         detailMessage: String,
         failedReasonCode: FailedReasonCode = FailedReasonCode.NONE
     ) {
+        dao.deleteOlderThan(System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
         dao.insertLog(
             ExecutionLogEntity(
                 workflowName = workflowName,

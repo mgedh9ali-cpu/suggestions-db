@@ -100,13 +100,16 @@ class TriggerMonitorHelper(
         scheduleJob?.cancel()
         scheduleJob = scope.launch(Dispatchers.IO) {
             while (true) {
-                delay(30_000L)
+                // One wake-up per minute, right after the minute changes. The old loop woke every
+                // 30 seconds (twice the work for the same result) and kept "hour:minute" as its
+                // only memory, so a daily rule fired once and then never again.
+                delay(MinuteTicker.millisUntilNextMinute(System.currentTimeMillis()))
                 val prefs = UserPreferencesRepository(context)
                 if (!prefs.isMasterEnabledSync()) continue
                 val cal = Calendar.getInstance()
                 val hour = cal.get(Calendar.HOUR_OF_DAY)
                 val minute = cal.get(Calendar.MINUTE)
-                val minuteKey = "$hour:$minute"
+                val minuteKey = MinuteTicker.minuteKey(cal)
                 if (minuteKey == lastTriggeredMinuteKey) continue
 
                 val db = AppDatabase.getInstance(context)

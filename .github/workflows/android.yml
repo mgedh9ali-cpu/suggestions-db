@@ -1,8 +1,9 @@
 name: Android CI
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "feature/**" ]
   pull_request:
     branches: [ main, master ]
 
@@ -49,3 +50,6 @@ jobs:
 
       - name: Build Debug AndroidTest APK
         run: ./gradlew :app:assembleDebugAndroidTest
+
+      - name: Android lint
+        run: ./gradlew :app:lintDebug
