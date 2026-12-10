@@ -110,7 +110,7 @@ class AiStudioViewModel @Inject constructor(
 
     fun generateRule(installedApps: List<InstalledAppInfo>) {
         val input = _promptText.value.trim()
-        if (input.isEmpty()) return
+        if (input.isEmpty() || _ruleAiState.value is RuleAiState.Loading) return
         cachedInstalledApps = installedApps
 
         viewModelScope.launch {
@@ -120,7 +120,7 @@ class AiStudioViewModel @Inject constructor(
                 _ruleAiState.value = RuleAiState.Success(draft)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI rule generation timed out", e)
-                _ruleAiState.value = RuleAiState.Error("Request timed out after 60 seconds. Please try again.")
+                _ruleAiState.value = RuleAiState.Error("انتهت مهلة الاتصال. جرّب أمراً أقصر أو تحقق من الاتصال.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -133,7 +133,7 @@ class AiStudioViewModel @Inject constructor(
     fun saveDraftRule(draft: GeneratedRuleDraft, onSaved: () -> Unit) {
         val vpn = draft.selectedVpnApp ?: return
         val targets = draft.matchedTargetApps.map { it.packageName }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty() || draft.unmatchedTargetHints.isNotEmpty()) return
 
         viewModelScope.launch {
             ruleRepository.saveRule(

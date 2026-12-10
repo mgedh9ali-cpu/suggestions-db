@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.LocalCommandRouter
 import com.example.ai.AiAutomationRepository
 import com.example.ai.AudioRecorderHelper
 import com.example.ai.VoiceCommandIntentType
@@ -485,7 +486,7 @@ class DashboardViewModel @Inject constructor(
                             interpretation.matchedRuleName,
                             currentRules
                         )
-                        if (targetRule == null) {
+                        if (targetRule == null || LocalCommandRouter.interpret(transcript, currentRules, apps)?.let { it.matchedRuleName == targetRule.ruleName && it.ruleAction == interpretation.ruleAction } != true) {
                             _homeVoiceState.value = HomeVoiceUiState.Error(
                                 message = if (isArabic) {
                                     "لم يتم العثور على اختصار مطابق لـ «${interpretation.matchedRuleName.ifBlank { transcript }}»."
@@ -517,6 +518,10 @@ class DashboardViewModel @Inject constructor(
                             return@launch
                         }
 
+                        if (draft.unmatchedTargetHints.isNotEmpty() || draft.matchedTargetApps.isEmpty() || draft.selectedVpnApp == null) {
+                            _homeVoiceState.value = HomeVoiceUiState.Error(if (isArabic) "حدد التطبيق والـ VPN بوضوح في محرر الاختصارات." else "Specify an installed app and VPN in the editor.", transcript)
+                            return@launch
+                        }
                         val targetPackages = draft.matchedTargetApps.map { it.packageName }
                         val vpnPkg = draft.selectedVpnApp?.packageName.orEmpty()
                         val vpnLabel = draft.selectedVpnApp?.label.orEmpty()
@@ -535,7 +540,7 @@ class DashboardViewModel @Inject constructor(
                             connectOnOpen = draft.connectOnOpen,
                             disconnectOnClose = draft.disconnectOnClose,
                             autoReturnToTarget = draft.autoReturnToTarget,
-                            isEnabled = true,
+                            isEnabled = false,
                             delayMs = draft.delayMs,
                             strategy = draft.strategy,
                             autoRestoreState = interpretation.autoRestoreState,
@@ -548,12 +553,9 @@ class DashboardViewModel @Inject constructor(
                             workflowName = newRule.ruleName,
                             actionType = "Voice Rule Created",
                             status = ExecutionStatus.SUCCESS,
-                            detailMessage = "Created via Gemini Voice: \"$transcript\""
+                            detailMessage = "Created as disabled draft"
                         )
-                        val summary = interpretation.assistantMessage.ifBlank {
-                            if (isArabic) "تم إنشاء وتفعيل الاختصار: ${newRule.ruleName}"
-                            else "Created & activated shortcut: ${newRule.ruleName}"
-                        }
+                        val summary = if (isArabic) "تم حفظ مسودة معطلة: ${newRule.ruleName}. راجعها قبل التفعيل." else "Disabled draft saved: ${newRule.ruleName}. Review before enabling."
                         _homeVoiceState.value = HomeVoiceUiState.Success(
                             transcript = transcript,
                             summary = summary

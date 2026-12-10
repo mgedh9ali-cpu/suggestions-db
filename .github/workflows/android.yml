@@ -53,3 +53,10 @@ jobs:
 
       - name: Android lint
         run: ./gradlew :app:lintDebug
+
+      - name: Upload development APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Madar-development
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

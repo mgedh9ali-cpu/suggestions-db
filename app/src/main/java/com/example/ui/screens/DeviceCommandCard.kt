@@ -37,7 +37,7 @@ internal fun parseDeviceCommand(input: String): DeviceCommand? {
     val text = input.lowercase().replace(Regex("[\\u064B-\\u065F\\u0640]"), "")
         .replace(Regex("[أإآ]"), "ا").replace('ى', 'ي').replace('ة', 'ه')
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-    if (Regex("(^| )(لا|مو|مش|ما|not|don t|never)( |$)").containsMatchIn(text)) return null
+    if (Regex("(^| )(لا|مو|مش|ما|not|don t|never|كيف|ليش|لماذا|هل|how|why|what)( |$)").containsMatchIn(text)) return null
     fun has(vararg words: String) = words.any { text.contains(it) }
     val matches = buildList {
         if (has("كلمه المرور", "كلمه السر", "رمز القفل", "باسورد", "قفل الشاشه", "password", "screen lock")) add(DeviceCommand.PASSWORD)
@@ -97,7 +97,7 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         listening = false
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) execute(spoken)
+        if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) { input = spoken; status = "راجع النص ثم اضغط تنفيذ." }
         else status = "لم يتم التقاط أمر. يمكنك كتابته."
     }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
@@ -117,8 +117,9 @@ fun DeviceCommandCard(onBattery: () -> Unit, onPermissions: () -> Unit) {
                         listening = true
                         speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
-                            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SY")
+                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                         })
                     } catch (_: Exception) { listening = false; status = "التعرف الصوتي غير متاح. استخدم الكتابة." }
                 }, enabled = !listening, interactionSource = interaction, modifier = Modifier.weight(1f).scale(pressScale)) {

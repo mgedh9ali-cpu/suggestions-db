@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AudioRecorderHelper {
     companion object {
         private const val SAMPLE_RATE = 16000
+        private const val MAX_PCM_BYTES = SAMPLE_RATE * 2 * 30
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
     }
@@ -52,8 +53,12 @@ class AudioRecorderHelper {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
                     synchronized(pcmBuffer) {
-                        pcmBuffer.write(buffer, 0, read)
+                        val remaining = MAX_PCM_BYTES - pcmBuffer.size()
+                        if (remaining > 0) pcmBuffer.write(buffer, 0, minOf(read, remaining))
+                        if (pcmBuffer.size() >= MAX_PCM_BYTES) isRecording.set(false)
                     }
+                } else if (read < 0) {
+                    isRecording.set(false)
                 }
             }
         }.apply { start() }
@@ -63,10 +68,10 @@ class AudioRecorderHelper {
 
     suspend fun stopAndGetWavBytes(): ByteArray = withContext(Dispatchers.IO) {
         isRecording.set(false)
+        runCatching { audioRecord?.stop() }
         runCatching { recordingThread?.join(500) }
         recordingThread = null
         runCatching {
-            audioRecord?.stop()
             audioRecord?.release()
         }
         audioRecord = null
