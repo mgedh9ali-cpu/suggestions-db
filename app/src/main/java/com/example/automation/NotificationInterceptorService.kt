@@ -71,6 +71,7 @@ class NotificationInterceptorService : NotificationListenerService() {
 
         val dedupKey = "${sbn.key}_${fullBody.hashCode()}"
         val now = System.currentTimeMillis()
+        recentlyProcessedKeys.entries.removeAll { now - it.value >= 5_000L }
         val prevTime = recentlyProcessedKeys[dedupKey]
         if (prevTime != null && now - prevTime < 5_000L) return
         recentlyProcessedKeys[dedupKey] = now
@@ -87,7 +88,7 @@ class NotificationInterceptorService : NotificationListenerService() {
                 if (rule.extractOtpToClipboard) {
                     handleOtpExtraction(rule, fullBody)
                 }
-                if (rule.autoReplyEnabled) {
+                if (rule.autoReplyEnabled && !rule.extractOtpToClipboard && ReplyGuard.isAllowed(rule.sourceAppPackage, pkg) && ReplyGuard.tryAcquire(applicationContext)) {
                     handleAutoReply(rule, notification, title, text.ifBlank { bigText })
                 }
             }
@@ -112,7 +113,7 @@ class NotificationInterceptorService : NotificationListenerService() {
     private suspend fun handleOtpExtraction(rule: NotificationRuleEntity, content: String) {
         val hasOtpHint = OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) }
         val customRegex = rule.keywordOrRegex.trim().takeIf { it.isNotEmpty() }
-        val code = if (customRegex != null) {
+        val code = (if (customRegex != null) {
             runCatching {
                 Regex(customRegex).find(content)?.groupValues?.lastOrNull()
             }.getOrNull() ?: if (hasOtpHint) DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1) else null
@@ -120,21 +121,30 @@ class NotificationInterceptorService : NotificationListenerService() {
             DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1)
         } else {
             null
-        } ?: return
+        }) ?: return
 
         Handler(Looper.getMainLooper()).post {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("OTP Code", code))
-            Toast.makeText(applicationContext, "OTP copied: $code", Toast.LENGTH_SHORT).show()
+            val clip = ClipData.newPlainText("OTP Code", code)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                // Tells Android 13+ to hide the copied text from the clipboard preview overlay.
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard.setPrimaryClip(clip)
+            // The code itself is never shown in a toast or written to the log.
+            Toast.makeText(applicationContext, "OTP copied", Toast.LENGTH_SHORT).show()
         }
 
+        val described = OtpPrivacy.describe(code)
         logRepo.log(
             workflowName = rule.ruleName,
-            actionType = "OTP Extracted ($code)",
+            actionType = "OTP Extracted ($described)",
             status = ExecutionStatus.SUCCESS,
-            detailMessage = "Copied verification code $code to clipboard."
+            detailMessage = "Copied a $described to the clipboard."
         )
-        AutomationRuntimeState.recordEvent("OTP Copied: $code")
+        AutomationRuntimeState.recordEvent("OTP Copied ($described)")
     }
 
     private suspend fun handleAutoReply(
@@ -177,11 +187,11 @@ class NotificationInterceptorService : NotificationListenerService() {
 
             logRepo.log(
                 workflowName = rule.ruleName,
-                actionType = "Auto-Reply to $sender",
+                actionType = "Auto-Reply",
                 status = ExecutionStatus.SUCCESS,
-                detailMessage = "Replied: \"$replyBody\""
+                detailMessage = "Reply sent."
             )
-            AutomationRuntimeState.recordEvent("Replied to $sender")
+            AutomationRuntimeState.recordEvent("Auto-reply sent")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to send RemoteInput reply", e)
             logRepo.log(

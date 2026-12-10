@@ -103,6 +103,7 @@ class AiAutomationRepository {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = MODEL_RULE_PARSER,
             generationConfig = generationConfig {
+                temperature = 0f
                 responseMimeType = "application/json"
                 responseSchema = ruleSchema
             },
@@ -167,6 +168,7 @@ class AiAutomationRepository {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = MODEL_RULE_PARSER,
             generationConfig = generationConfig {
+                temperature = 0f
                 responseMimeType = "application/json"
                 responseSchema = visionClickSchema
             }
@@ -230,6 +232,7 @@ class AiAutomationRepository {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = MODEL_RULE_PARSER,
             generationConfig = generationConfig {
+                temperature = 0f
                 responseMimeType = "application/json"
                 responseSchema = voiceCommandSchema
             },
@@ -237,7 +240,7 @@ class AiAutomationRepository {
                 text(
                     "You are VpnFlow's voice command router for Android VPN & app automation. " +
                         "Given a spoken command (Arabic or English), the user's saved rules, and installed apps: " +
-                        "1) Choose TRIGGER_RULE if the user asks to run, start, connect, stop, disconnect, enable, disable, or toggle an existing rule (e.g., 'شغّل اختصار تيليغرام', 'activate Telegram VPN', 'stop reading rule'). Pick the closest existing rule name in matchedRuleName and choose CONNECT/DISCONNECT/ENABLE/DISABLE/TOGGLE. " +
+                        "1) Choose TRIGGER_RULE if the user asks to run, start, connect, stop, disconnect, enable, disable, or toggle an existing rule (e.g., 'شغّل اختصار تيليغرام', 'activate Telegram VPN', 'stop reading rule'). Pick only an exact explicitly named existing rule; otherwise UNSUPPORTED. Never guess. Pick the exact existing rule name in matchedRuleName and choose CONNECT/DISCONNECT/ENABLE/DISABLE/TOGGLE. " +
                         "2) Choose CREATE_RULE if the user describes a new automation (e.g., 'لما افتح تيك توك شغل وايرغارد', 'create a rule for YouTube with ProtonVPN'). Map Arabic app names to standard names. " +
                         "3) Choose UNSUPPORTED only if the request has nothing to do with automation rules."
                 )
@@ -299,6 +302,7 @@ class AiAutomationRepository {
         userPrompt: String,
         installedApps: List<InstalledAppInfo>
     ): GeneratedRuleDraft {
+        LocalCommandRouter.draft(userPrompt, installedApps)?.let { return it }
         val availableAppsSummary = installedApps.take(60).joinToString(", ") {
             "${it.label} (${it.packageName}${if (it.isLikelyVpn) " [VPN]" else ""})"
         }
@@ -307,7 +311,7 @@ class AiAutomationRepository {
             appendLine("Installed apps on device: $availableAppsSummary")
         }
 
-        val response = withTimeout(60_000L) {
+        val response = withTimeout(15_000L) {
             ruleCreatorModel.generateContent(prompt)
         }
         val jsonText = response.text ?: throw IllegalStateException("Empty AI response")
@@ -329,7 +333,7 @@ class AiAutomationRepository {
         val autoReturn = json.optBoolean("autoReturnToTarget", true)
         val delayMs = json.optLong("delayMs", 1500L).coerceIn(300L, 10_000L)
         val strategy = VpnExecutionStrategy.fromKey(json.optString("strategy"))
-        val explanation = json.optString("explanation")
+        val explanation = "Review the proposed rule before saving."
 
         val matchedTargets = mutableListOf<InstalledAppInfo>()
         val unmatchedHints = mutableListOf<String>()
@@ -347,11 +351,10 @@ class AiAutomationRepository {
 
         val vpnCandidates = installedApps.filter { it.isLikelyVpn }
         val selectedVpn = if (vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank()) {
-            vpnCandidates.firstOrNull()
+            vpnCandidates.singleOrNull()
         } else {
             findBestAppMatch(vpnHint, vpnCandidates)
-                ?: findBestAppMatch(vpnHint, installedApps)
-                ?: vpnCandidates.firstOrNull()
+
         }
 
         return GeneratedRuleDraft(
@@ -373,6 +376,7 @@ class AiAutomationRepository {
         existingRules: List<AutomationRule>,
         installedApps: List<InstalledAppInfo>
     ): VoiceAutomationInterpretation {
+        LocalCommandRouter.interpret(transcript, existingRules, installedApps)?.let { return it }
         val rulesSummary = if (existingRules.isEmpty()) {
             "None"
         } else {
@@ -389,7 +393,7 @@ class AiAutomationRepository {
             appendLine("Installed apps: $appsSummary")
         }
 
-        val response = withTimeout(60_000L) {
+        val response = withTimeout(15_000L) {
             voiceCommandModel.generateContent(prompt)
         }
         val jsonText = response.text ?: throw IllegalStateException("Empty voice interpretation response")
@@ -443,10 +447,9 @@ class AiAutomationRepository {
             val vpnCandidates = installedApps.filter { it.isLikelyVpn }
             val selectedVpn = when {
                 vpnHint.equals("none", ignoreCase = true) -> null
-                vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank() -> vpnCandidates.firstOrNull()
+                vpnHint.equals("auto", ignoreCase = true) || vpnHint.isBlank() -> vpnCandidates.singleOrNull()
                 else -> findBestAppMatch(vpnHint, vpnCandidates)
-                    ?: findBestAppMatch(vpnHint, installedApps)
-                    ?: vpnCandidates.firstOrNull()
+
             }
             GeneratedRuleDraft(
                 ruleName = ruleName,
@@ -482,10 +485,12 @@ class AiAutomationRepository {
 
         val exact = rules.filter { it.ruleName.trim().equals(cleaned, ignoreCase = true) }
         if (exact.isNotEmpty()) return exact.singleOrNull()
-        // Never execute an arbitrary rule from an ambiguous or generic token.
+        // Resolve unique whole-word phrases for lookup; execution still requires local intent validation.
+        val normalized = cleaned.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        if (normalized.isBlank()) return null
         return rules.filter {
-            val name = it.ruleName.trim().lowercase()
-            name.isNotBlank() && (name.contains(cleaned) || cleaned.contains(name))
+            val name = it.ruleName.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            " $name ".contains(" $normalized ")
         }.singleOrNull()
     }
 
@@ -499,7 +504,7 @@ class AiAutomationRepository {
             inlineData(wavBytes, "audio/wav")
             text(instruction)
         }
-        val response = withTimeout(60_000L) {
+        val response = withTimeout(15_000L) {
             transcribeModel.generateContent(prompt)
         }
         return response.text?.trim()?.takeIf { it.isNotBlank() }
@@ -507,7 +512,7 @@ class AiAutomationRepository {
     }
 
     suspend fun synthesizeSpeechPcm(textToSpeak: String): ByteArray {
-        val response = withTimeout(60_000L) {
+        val response = withTimeout(15_000L) {
             ttsModel.generateContent("Read the following clearly and naturally: $textToSpeak")
         }
         val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
@@ -526,7 +531,7 @@ class AiAutomationRepository {
         }
         val accumulated = StringBuilder()
         try {
-            withTimeout(60_000L) {
+            withTimeout(15_000L) {
                 highThinkingModel.generateContentStream(fullPrompt).collect { chunk ->
                     val piece = chunk.text.orEmpty()
                     if (piece.isNotEmpty()) {
@@ -595,13 +600,13 @@ class AiAutomationRepository {
             },
             tools = listOf(
                 Tool.functionDeclarations(
-                    listOf(createRuleDecl, toggleRuleDecl, checkHealthDecl)
+                    listOf(checkHealthDecl)
                 )
             ),
             systemInstruction = content {
                 text(
                     "You are VpnFlow Voice Assistant. $langNote " +
-                        "Help the user automate VPN apps when opening/closing apps and diagnose OEM battery issues. " +
+                        "Give advice only; never claim to change device settings or create rules. Direct the user to the rule editor for changes. Diagnose OEM battery issues. " +
                         "Current saved rules: $rulesSummary"
                 )
             }

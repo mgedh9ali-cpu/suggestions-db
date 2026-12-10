@@ -713,6 +713,7 @@ private fun AddNotificationRuleDialog(
     var keywordOrRegex by remember { mutableStateOf("") }
     var extractOtp by remember { mutableStateOf(true) }
     var autoReply by remember { mutableStateOf(false) }
+    var sourcePackage by remember { mutableStateOf("") }
     var useGeminiReply by remember { mutableStateOf(true) }
     var staticReply by remember { mutableStateOf("") }
 
@@ -743,9 +744,16 @@ private fun AddNotificationRuleDialog(
                 ToggleRow(
                     label = if (strings.isArabic) "تفعيل الرد التلقائي" else "Enable Auto-Reply",
                     checked = autoReply,
-                    onCheckedChange = { autoReply = it }
+                    onCheckedChange = { autoReply = it; if (it) extractOtp = false }
                 )
                 if (autoReply) {
+                    OutlinedTextField(
+                        value = sourcePackage,
+                        onValueChange = { sourcePackage = it },
+                        label = { Text(if (strings.isArabic) "اسم حزمة التطبيق المسموح" else "Allowed app package") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     ToggleRow(
                         label = if (strings.isArabic) "توليد الرد بذكاء Gemini" else "Generate reply with Gemini AI",
                         checked = useGeminiReply,
@@ -765,6 +773,7 @@ private fun AddNotificationRuleDialog(
         },
         confirmButton = {
             Button(
+                enabled = !autoReply || (!extractOtp && sourcePackage.trim().matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))),
                 onClick = {
                     val name = ruleName.trim().ifBlank {
                         if (strings.isArabic) "قاعدة إشعارات" else "Notification Rule"
@@ -772,7 +781,7 @@ private fun AddNotificationRuleDialog(
                     onSave(
                         NotificationRuleEntity(
                             ruleName = name,
-                            sourceAppPackage = "*",
+                            sourceAppPackage = if (autoReply) sourcePackage.trim() else "*",
                             keywordOrRegex = keywordOrRegex.trim(),
                             extractOtpToClipboard = extractOtp,
                             autoReplyEnabled = autoReply,

@@ -10,6 +10,9 @@ interface ExecutionLogDao {
     @Query("SELECT * FROM execution_logs ORDER BY timestamp DESC LIMIT 100")
     fun observeRecentLogs(): Flow<List<ExecutionLogEntity>>
 
+    @Query("DELETE FROM execution_logs WHERE timestamp < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long)
+
     @Insert
     suspend fun insertLog(log: ExecutionLogEntity)
 

@@ -34,5 +34,5 @@
 -keep public class com.example.automation.** extends android.app.Activity
 
 # Firebase AI Logic & App Check
--keep class com.google.firebase.** { *; }
+ # Firebase libraries supply their own consumer rules.
 -dontwarn com.google.firebase.**

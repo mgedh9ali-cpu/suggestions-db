@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.vpnflow.qmkxzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1.0-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -120,7 +120,7 @@ dependencies {
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
@@ -151,3 +151,5 @@ dependencies {
   "ksp"(libs.moshi.kotlin.codegen)
   "ksp"(libs.hilt.compiler)
 }
+
+ ksp { arg("room.schemaLocation", "$projectDir/schemas") }

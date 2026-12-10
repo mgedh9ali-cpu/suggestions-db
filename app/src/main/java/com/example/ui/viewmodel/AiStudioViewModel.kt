@@ -1,6 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.util.Log
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAutomationRepository
@@ -56,6 +61,7 @@ sealed interface LiveVoiceUiState {
 
 @HiltViewModel
 class AiStudioViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val aiRepository: AiAutomationRepository,
     private val ruleRepository: AutomationRuleRepository,
     private val oemManager: OemCompatibilityManager,
@@ -110,7 +116,7 @@ class AiStudioViewModel @Inject constructor(
 
     fun generateRule(installedApps: List<InstalledAppInfo>) {
         val input = _promptText.value.trim()
-        if (input.isEmpty()) return
+        if (input.isEmpty() || _ruleAiState.value is RuleAiState.Loading) return
         cachedInstalledApps = installedApps
 
         viewModelScope.launch {
@@ -120,7 +126,7 @@ class AiStudioViewModel @Inject constructor(
                 _ruleAiState.value = RuleAiState.Success(draft)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI rule generation timed out", e)
-                _ruleAiState.value = RuleAiState.Error("Request timed out after 60 seconds. Please try again.")
+                _ruleAiState.value = RuleAiState.Error("انتهت مهلة الاتصال. جرّب أمراً أقصر أو تحقق من الاتصال.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -133,7 +139,7 @@ class AiStudioViewModel @Inject constructor(
     fun saveDraftRule(draft: GeneratedRuleDraft, onSaved: () -> Unit) {
         val vpn = draft.selectedVpnApp ?: return
         val targets = draft.matchedTargetApps.map { it.packageName }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty() || draft.unmatchedTargetHints.isNotEmpty()) return
 
         viewModelScope.launch {
             ruleRepository.saveRule(
@@ -264,6 +270,12 @@ class AiStudioViewModel @Inject constructor(
                 val liveModel = aiRepository.createLiveModel(rules, isArabic)
                 val session = liveModel.connect()
                 liveSession = session
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    session.close()
+                    liveSession = null
+                    _liveVoiceState.value = LiveVoiceUiState.Error("Microphone permission required.")
+                    return@launch
+                }
                 session.startAudioConversation(::handleLiveFunctionCall)
                 _liveVoiceState.value = LiveVoiceUiState.Connected()
             } catch (e: CancellationException) {
@@ -291,98 +303,10 @@ class AiStudioViewModel @Inject constructor(
 
     private fun handleLiveFunctionCall(functionCall: FunctionCallPart): FunctionResponsePart {
         return when (functionCall.name) {
-            "create_automation_rule" -> {
-                val ruleName = functionCall.args["rule_name"]?.jsonPrimitive?.contentOrNull
-                    ?: "Voice VPN Rule"
-                val targetAppHint = functionCall.args["target_app"]?.jsonPrimitive?.contentOrNull
-                    .orEmpty()
-                val vpnHint = functionCall.args["vpn_app"]?.jsonPrimitive?.contentOrNull
-                    ?: "auto"
-
-                val matchedTarget = aiRepository.findBestAppMatch(
-                    targetAppHint,
-                    cachedInstalledApps.filter { !it.isLikelyVpn }
-                )
-                val vpnApps = cachedInstalledApps.filter { it.isLikelyVpn }
-                val matchedVpn = if (vpnHint.equals("auto", ignoreCase = true)) {
-                    vpnApps.firstOrNull()
-                } else {
-                    aiRepository.findBestAppMatch(vpnHint, vpnApps) ?: vpnApps.firstOrNull()
-                }
-
-                if (matchedTarget != null && matchedVpn != null) {
-                    runBlocking {
-                        ruleRepository.saveRule(
-                            AutomationRule(
-                                ruleName = ruleName,
-                                targetAppPackages = listOf(matchedTarget.packageName),
-                                vpnAppPackage = matchedVpn.packageName,
-                                vpnAppLabel = matchedVpn.label,
-                                strategy = VpnExecutionStrategy.SMART_UI_CLICK
-                            )
-                        )
-                    }
-                    _liveVoiceState.value = LiveVoiceUiState.Connected(
-                        "Created rule '$ruleName' (${matchedTarget.label} -> ${matchedVpn.label})"
-                    )
-                    FunctionResponsePart(
-                        functionCall.name,
-                        JsonObject(
-                            mapOf(
-                                "success" to JsonPrimitive(true),
-                                "message" to JsonPrimitive("Saved rule $ruleName for ${matchedTarget.label}")
-                            )
-                        )
-                    )
-                } else {
-                    FunctionResponsePart(
-                        functionCall.name,
-                        JsonObject(
-                            mapOf(
-                                "success" to JsonPrimitive(false),
-                                "message" to JsonPrimitive("Could not match installed target or VPN app on this device.")
-                            )
-                        )
-                    )
-                }
-            }
-
-            "toggle_rule" -> {
-                val ruleName = functionCall.args["rule_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val enabled = functionCall.args["enabled"]?.jsonPrimitive?.booleanOrNull ?: true
-                val updatedName = runBlocking {
-                    val rule = ruleRepository.getRuleByNameIgnoreCase(ruleName)
-                        ?: ruleRepository.getAllRulesSync().firstOrNull {
-                            it.ruleName.contains(ruleName, ignoreCase = true)
-                        }
-                    if (rule != null) {
-                        ruleRepository.setRuleEnabled(rule.id, enabled)
-                        rule.ruleName
-                    } else {
-                        null
-                    }
-                }
-                if (updatedName != null) {
-                    _liveVoiceState.value = LiveVoiceUiState.Connected(
-                        "${if (enabled) "Enabled" else "Disabled"} '$updatedName'"
-                    )
-                    FunctionResponsePart(
-                        functionCall.name,
-                        JsonObject(
-                            mapOf(
-                                "success" to JsonPrimitive(true),
-                                "ruleName" to JsonPrimitive(updatedName),
-                                "enabled" to JsonPrimitive(enabled)
-                            )
-                        )
-                    )
-                } else {
-                    FunctionResponsePart(
-                        functionCall.name,
-                        JsonObject(mapOf("success" to JsonPrimitive(false)))
-                    )
-                }
-            }
+            "create_automation_rule", "toggle_rule" -> FunctionResponsePart(
+                functionCall.name,
+                JsonObject(mapOf("success" to JsonPrimitive(false), "message" to JsonPrimitive("Use the rule editor to review and confirm changes.")))
+            )
 
             "check_device_health" -> {
                 val h = oemManager.inspectDeviceHealth()
