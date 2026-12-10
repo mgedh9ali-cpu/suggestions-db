@@ -485,7 +485,13 @@ class AiAutomationRepository {
 
         val exact = rules.filter { it.ruleName.trim().equals(cleaned, ignoreCase = true) }
         if (exact.isNotEmpty()) return exact.singleOrNull()
-        return null
+        // Resolve unique whole-word phrases for lookup; execution still requires local intent validation.
+        val normalized = cleaned.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        if (normalized.isBlank()) return null
+        return rules.filter {
+            val name = it.ruleName.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            " $name ".contains(" $normalized ")
+        }.singleOrNull()
     }
 
     suspend fun transcribeMicrophoneAudio(wavBytes: ByteArray, isArabicPreferred: Boolean): String {
