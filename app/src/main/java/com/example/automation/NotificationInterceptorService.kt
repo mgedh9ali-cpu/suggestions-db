@@ -113,7 +113,7 @@ class NotificationInterceptorService : NotificationListenerService() {
     private suspend fun handleOtpExtraction(rule: NotificationRuleEntity, content: String) {
         val hasOtpHint = OTP_CONTEXT_HINTS.any { content.contains(it, ignoreCase = true) }
         val customRegex = rule.keywordOrRegex.trim().takeIf { it.isNotEmpty() }
-        val code = if (customRegex != null) {
+        val code = (if (customRegex != null) {
             runCatching {
                 Regex(customRegex).find(content)?.groupValues?.lastOrNull()
             }.getOrNull() ?: if (hasOtpHint) DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1) else null
@@ -121,7 +121,7 @@ class NotificationInterceptorService : NotificationListenerService() {
             DEFAULT_OTP_REGEX.find(content)?.groupValues?.getOrNull(1)
         } else {
             null
-        } ?: return
+        }) ?: return
 
         Handler(Looper.getMainLooper()).post {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
