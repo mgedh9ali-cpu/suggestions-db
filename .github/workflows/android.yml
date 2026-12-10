@@ -49,3 +49,10 @@ jobs:
 
       - name: Build Debug AndroidTest APK
         run: ./gradlew :app:assembleDebugAndroidTest
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Madar-Android
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
